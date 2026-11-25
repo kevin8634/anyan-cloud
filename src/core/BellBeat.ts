@@ -16,16 +16,17 @@
 //   skillfeel  只关外部技能手感 JSON 读取层（core/SkillFeel.ts）
 //   bellheavy  只关「完美重击本身伤害加成」（11-25 数值：+15%，BELL_RULES.perfectHeavyDmg；处决窗口 +30% 不受影响）
 //   bellwide   只关「放宽窗口」（11-25 第三轮：普通 300ms / 高难 200ms）→ 回到原 200 / 150ms
+//   bellcue2   只关「提前 2 拍提示」（11-25 第三轮：首领提前定好出招拍，金环在判定拍前 2 拍开始收缩、到拍点最小，时间轴同步）→ 金环前 1 拍开始收缩，首领按原量化
 //   bellcueonly 只关「只判定出招拍」（11-25 第三轮：只有首领出招对齐的拍点——红圈落地 / 读条完成 / 立即生效的机制——算判定拍，空拍不判定）→ 每一拍都判定
 import type { CombatUnit, Pos } from './Combat';
 
 // ---------------------------------------------------------------- 开关
-export interface BellFlags { on: boolean; quant: boolean; judge: boolean; burst: boolean; feel: boolean; hud: boolean; ring: boolean; sfx: boolean; fx: boolean; skillfeel: boolean; heavy: boolean; wide: boolean; cueonly: boolean }
+export interface BellFlags { on: boolean; quant: boolean; judge: boolean; burst: boolean; feel: boolean; hud: boolean; ring: boolean; sfx: boolean; fx: boolean; skillfeel: boolean; heavy: boolean; wide: boolean; cueonly: boolean; cue2: boolean }
 export const BELL_SUBFLAGS: Record<Exclude<keyof BellFlags, 'on' | 'judge'>, string> = {
-  quant: 'bellquant', burst: 'bellburst', feel: 'bellfeel', hud: 'bellhud', ring: 'bellring', sfx: 'bellsfx', fx: 'bellfx', skillfeel: 'skillfeel', heavy: 'bellheavy', wide: 'bellwide', cueonly: 'bellcueonly',
+  quant: 'bellquant', burst: 'bellburst', feel: 'bellfeel', hud: 'bellhud', ring: 'bellring', sfx: 'bellsfx', fx: 'bellfx', skillfeel: 'skillfeel', heavy: 'bellheavy', wide: 'bellwide', cueonly: 'bellcueonly', cue2: 'bellcue2',
 };
 /** 全局开关（默认全开；命令行模拟 / 表现层按需改） */
-export const BELL: BellFlags = { on: true, quant: true, judge: true, burst: true, feel: true, hud: true, ring: true, sfx: true, fx: true, skillfeel: true, heavy: true, wide: true, cueonly: true };
+export const BELL: BellFlags = { on: true, quant: true, judge: true, burst: true, feel: true, hud: true, ring: true, sfx: true, fx: true, skillfeel: true, heavy: true, wide: true, cueonly: true, cue2: true };
 /** 按 ?off= 列表设开关：含 bellbeat → 全关；其余按子开关名逐项关 */
 export function bellFlagsFromOff(off: string | string[]) {
   const list = (Array.isArray(off) ? off : off.split(',')).map(s => s.trim().toLowerCase()).filter(Boolean);
@@ -346,6 +347,9 @@ export class BellBeatFight {
     return true;
   }
 }
+
+/** 11-25 提前提示：金环 / 时间轴在判定拍前几拍开始收缩（?off=bellcue2 → 1 拍） */
+export const cueLeadBeats = () => bellOn('cue2') ? 2 : 1;
 
 /** 量化等待上限：原节奏（该招冷却）的 15%，最多 3 秒（999 秒冷却的一次性招式不至于等太久）；等满还对不上拍就按原时机出招（记 unaligned） */
 export const maxWaitFor = (cooldown: number) => Math.min(3, Math.max(0, cooldown) * BELL_RULES.quantTol);

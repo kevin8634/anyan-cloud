@@ -33,7 +33,7 @@ class U implements CombatUnit {
 
 type Mode = 'off' | 'naive' | 'rhythm' | 'farm';
 const MODE_NAME: Record<Mode, string> = { off: '关    ', naive: '随手  ', rhythm: '踩拍  ', farm: '踩拍+空滚' };
-interface FightResult { ttk: number; killed: boolean; empty: number; judged: number; perfect: number; perfDodge: number; perfHeavy: number; echo: number; bursts: number; hitsTaken: number; rolls: number;
+interface FightResult { ttk: number; killed: boolean; empty: number; cueN: number; cueEarly: number; cueLeadSum: number; judged: number; perfect: number; perfDodge: number; perfHeavy: number; echo: number; bursts: number; hitsTaken: number; rolls: number;
   q: { n: number; stretch: number; wait: number; impactMs: number; unaligned: number }; mechPerMin: number }
 
 function fight(def: BossDef, bossHp: number, mode: Mode, seed: number, diff: BellDifficulty = 'normal'): FightResult {
@@ -61,6 +61,7 @@ function fight(def: BossDef, bossHp: number, mode: Mode, seed: number, diff: Bel
   let basicCd = 0, heavyCd = 1, heavyAt: number | null = null, rollPlan: number | null = null, intCd = 0, castSeen: number | null = null;
   let f: BellBeatFight | null = null;
   const dt = 1 / 60;
+  const cueSeen = new Set<number>(); let cueN = 0, cueEarly = 0, cueLeadSum = 0;   // 判定拍提前多少拍可见（登记时刻 → 拍点）
   const window = windowFor(diff);
   for (; t < 900 && b.alive; t += dt) {
     bb.update(dt, p);
@@ -68,6 +69,7 @@ function fight(def: BossDef, bossHp: number, mode: Mode, seed: number, diff: Bel
     const src = BELL.on ? bellActive() : null;
     if (src && (!f || f.src !== src)) { src.diff = diff; f = new BellBeatFight(src); }
     const ct = src?.clock.t ?? t;
+    if (src) for (const c of src.clock.cues(ct - 1, ct + 30)) { const k = Math.round(c.time * 1000); if (cueSeen.has(k)) continue; cueSeen.add(k); const lb = (c.time - c.at) / src.clock.period; cueN++; cueLeadSum += lb; if (lb >= 2 - 1e-3) cueEarly++; }
     // ---- 威胁：最近一个会砸到玩家的红圈 / 读条完成
     let next = Infinity;
     for (const tg of bb.activeTelegraphs) if (Math.hypot(tg.pos.x - p.pos.x, tg.pos.z - p.pos.z) <= tg.radius) next = Math.min(next, t + tg.remaining);
@@ -117,7 +119,7 @@ function fight(def: BossDef, bossHp: number, mode: Mode, seed: number, diff: Bel
   }
   const st = f?.stats;
   const q = bb.quant;
-  return { ttk: t, killed: !b.alive, empty: st?.empty ?? 0, judged: st?.judged ?? 0, perfect: st?.perfect ?? 0, perfDodge: st?.perfectDodge ?? 0, perfHeavy: st?.perfectHeavy ?? 0, echo: st?.echoGained ?? 0, bursts: st?.bursts ?? 0,
+  return { ttk: t, killed: !b.alive, empty: st?.empty ?? 0, cueN, cueEarly, cueLeadSum, judged: st?.judged ?? 0, perfect: st?.perfect ?? 0, perfDodge: st?.perfectDodge ?? 0, perfHeavy: st?.perfectHeavy ?? 0, echo: st?.echoGained ?? 0, bursts: st?.bursts ?? 0,
     hitsTaken, rolls: st?.judgedDodge ?? 0, q: { n: q.n, stretch: q.maxStretchErr, wait: q.maxWaitRatio, impactMs: q.maxImpactErrMs, unaligned: q.unaligned }, mechPerMin: mech / (t / 60) };
 }
 
@@ -143,6 +145,7 @@ const table: string[] = [];
 type Sum = { perf: number[]; dTtk: number[]; bursts: number[]; echo: number[]; ttk: number[]; empty: number[]; hits: number[] };
 const mk = (): Sum => ({ perf: [], dTtk: [], bursts: [], echo: [], ttk: [], empty: [], hits: [] });
 const summary: Record<Mode, Sum> = { off: mk(), naive: mk(), rhythm: mk(), farm: mk() };
+const cueAgg: Record<string, { n: number; early: number; lead: number }> = {};
 let worstStretch = 0, worstWait = 0, worstImpact = 0, totalQ = 0, totalUn = 0;
 for (const B of BOSSES) {
   const tbl = bellTableForBoss(B.def);
@@ -158,6 +161,7 @@ for (const B of BOSSES) {
     const d = offTtk ? ttk / offTtk - 1 : 0;
     const qn = rs.reduce((s, r) => s + r.q.n, 0), qun = rs.reduce((s, r) => s + r.q.unaligned, 0);
     const qs = Math.max(...rs.map(r => r.q.stretch)), qw = Math.max(...rs.map(r => r.q.wait)), qi = Math.max(...rs.map(r => r.q.impactMs));
+    if (m !== 'off') { cueAgg[m] ??= { n: 0, early: 0, lead: 0 }; for (const r of rs) { cueAgg[m].n += r.cueN; cueAgg[m].early += r.cueEarly; cueAgg[m].lead += r.cueLeadSum; } }
     if (m !== 'off') { worstStretch = Math.max(worstStretch, qs); worstWait = Math.max(worstWait, qw); worstImpact = Math.max(worstImpact, qi); totalQ += qn; totalUn += qun; }
     summary[m].perf.push(pr); summary[m].dTtk.push(d); summary[m].bursts.push(bursts); summary[m].echo.push(echo); summary[m].ttk.push(ttk); summary[m].empty.push(avg(rs.map(r => r.empty))); summary[m].hits.push(avg(rs.map(r => r.hitsTaken)));
     const kills = rs.filter(r => r.killed).length;
@@ -173,6 +177,8 @@ for (const m of ['naive', 'rhythm', 'farm'] as Mode[]) console.log(`    ${MODE_N
 check(worstStretch <= BELL_RULES.quantTol + 1e-9, `出招量化：前摇 / 读条伸缩最大 ${pct(worstStretch)}（≤ 15%）`);
 check(worstWait <= BELL_RULES.quantTol + 1e-9, `出招量化：等拍最长占该招冷却 ${pct(worstWait)}（≤ 15%）`);
 check(worstImpact <= 20.5, `出招量化：落点离拍最大 ${worstImpact.toFixed(1)}ms（有前摇的招式 0ms；召唤 / 毒池这类立即生效的招式在过拍那一帧出，容差 max(20ms, 1 帧)）`);
+{ const all = Object.values(cueAgg); const n = all.reduce((x, y) => x + y.n, 0), e = all.reduce((x, y) => x + y.early, 0), ls = all.reduce((x, y) => x + y.lead, 0);
+  console.log(`    判定拍 ${n} 个（随手 / 踩拍 / 空滚合计）：登记时离拍平均 ${(ls / Math.max(1, n)).toFixed(2)} 拍，≥ 2 拍提前可见 ${pct(e / Math.max(1, n))}${BELL.cue2 ? '' : '（bellcue2 关：首领不提前定拍）'}`); }
 console.log(`    量化共 ${totalQ} 次，等满 15% 仍未对齐（按原时机出招）${totalUn} 次（${pct(totalUn / Math.max(1, totalQ))}）`);
 check(avg(summary.rhythm.perf) > avg(summary.naive.perf), '踩拍打法完美率高于随手打法');
 console.log(`    踩拍 vs 随手 TTK：${avg(summary.rhythm.ttk).toFixed(1)}s vs ${avg(summary.naive.ttk).toFixed(1)}s（${avg(summary.rhythm.ttk) < avg(summary.naive.ttk) ? '踩拍更快' : '踩拍不比随手快'}）；逐首领踩拍更快 ${summary.rhythm.ttk.filter((x, i) => x < summary.naive.ttk[i]).length}/${summary.rhythm.ttk.length}`);

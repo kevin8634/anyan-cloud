@@ -7,7 +7,7 @@
 // 不 import src/dlc：资料片首领只读 bell_beats 表（按名字登记），机制用训练场通用 4 招。
 // URL：?boss=<表 key 或名字>&diff=normal|heroic|200|150&bpm=<倍率>&off=<同游戏的 ?off= 开关>
 import * as THREE from 'three';
-import { BELL, BELL_RULES, BeatClock, BeatTick, BellBeatFight, BellBeatTable, BellDifficulty, BellListener, BellSource, BellTone, JudgeResult, bellActive, bellClearAll, bellFlagsFromOff, bellOn, judgeAt, windowFor } from '../src/core/BellBeat';
+import { BELL, BELL_RULES, BeatClock, BeatTick, BellBeatFight, BellBeatTable, BellDifficulty, BellListener, BellSource, BellTone, JudgeResult, bellActive, bellClearAll, bellFlagsFromOff, bellOn, cueLeadBeats, judgeAt, windowFor } from '../src/core/BellBeat';
 import { BossBrain, BossDef, BossIntent } from '../src/core/BossBrain';
 import { CombatUnit, CombatWorld, EffectSystem, Faction, Pos, StatusSet } from '../src/core/Combat';
 import { DodgeRoll } from '../src/core/Dodge';
@@ -185,17 +185,18 @@ function hudFrame() {
   if (!fight || !bellOn('hud')) { hud.root.style.display = 'none'; return; }
   hud.root.style.display = 'block';
   const c = fight.clock, t = c.t, W = hud.track.clientWidth || 440;
-  hud.win.style.width = `${Math.max(4, (fight.windowMs / 1000) / HORIZON * W * (1 - J))}px`;
+  const H = Math.max(HORIZON, c.period * (cueLeadBeats() + 0.6));   // 慢拍 / BPM 倍率低时也看得到提前提示的那几拍（同 web/bellbeat.ts）
+  hud.win.style.width = `${Math.max(4, (fight.windowMs / 1000) / H * W * (1 - J))}px`;
   // 只判定出招拍（?off=bellcueonly 关）：判定拍 = 钟铃，空拍弱化成小点（同 web/bellbeat.ts）
   const cueOnly = bellOn('cueonly');
-  const beats = c.beats(t - 0.25, t + HORIZON);
+  const beats = c.beats(t - 0.25, t + H), armT = c.period * cueLeadBeats();
   hud.marks.forEach((m, i) => {
     const b = beats[i]; if (!b) { m.style.display = 'none'; return; }
-    const x = J + (b.time - t) / HORIZON * (1 - J);
+    const x = J + (b.time - t) / H * (1 - J);
     m.style.display = x < -0.02 || x > 1.02 ? 'none' : 'block';
     m.style.left = `${(x * 100).toFixed(2)}%`;
     const cue = !cueOnly || c.isCue(b.time);
-    m.className = !cue ? 'bh-m dim' : `bh-m${b.accent || cueOnly ? ' ac' : ''}${Math.abs(b.time - t) * 1000 <= fight!.windowMs / 2 ? ' hit' : ''}`;
+    m.className = !cue ? 'bh-m dim' : `bh-m${b.accent || cueOnly ? ' ac' : ''}${cueOnly && b.time - t <= armT && b.time > t ? ' arm' : ''}${Math.abs(b.time - t) * 1000 <= fight!.windowMs / 2 ? ' hit' : ''}`;
   });
   hud.cells.forEach((cell, i) => { cell.classList.toggle('on', i < fight!.echo); cell.style.display = bellOn('burst') ? '' : 'none'; });
   hud.root.classList.toggle('full', fight.burstReady);
@@ -219,7 +220,7 @@ function ringFrame() {
   let k: number, near: boolean, idle = false;
   if (bellOn('cueonly')) {
     // 只为判定拍收缩（拍前 1 拍开始，到拍点最小）；没有临近判定拍 = 外环隐藏、内环淡显（同 web/bellbeat.ts）
-    const nc = c.nextCue(t - half), lead = p;
+    const nc = c.nextCue(t - half), lead = p * cueLeadBeats();   // 11-25 提前 2 拍（?off=bellcue2 → 1 拍）
     near = !!nc && Math.abs(nc.time - t) <= half;
     if (nc && nc.time - t <= lead) k = Math.min(1, Math.max(0, (nc.time - t) / lead));
     else { k = 1; idle = !near; }

@@ -10,7 +10,7 @@
 import { CombatUnit, Pos } from './Combat';
 import { EnemyBrain, EnemyConfig, AIIntent } from './EnemyBrain';
 import { EffectDef, Element } from './types';
-import { BELL, BeatClock, BellSource, alignLead, bellDisengage, bellEngage, maxWaitFor, newQuantStat } from './BellBeat';   // 11-25 钟鸣节拍战（?off=bellbeat 全关；?off=bellquant 只关出招对齐）
+import { BELL, BELL_RULES, BeatClock, BellSource, alignLead, bellDisengage, bellEngage, maxWaitFor, newQuantStat } from './BellBeat';   // 11-25 钟鸣节拍战（?off=bellbeat 全关；?off=bellquant 只关出招对齐）
 import { bellTableForBoss } from '../data/bell_beats';
 
 export type BossAbility =
@@ -82,7 +82,9 @@ export class BossBrain {
   readonly quant = newQuantStat();
   private bellSrc: BellSource | null = null;
   /** 已选中、正在等拍点的机制（等待上限 = 该招冷却的 15%） */
-  private pendingAb: { ab: BossAbility; waited: number } | null = null;
+  private pendingAb: { ab: BossAbility; waited: number; plan?: { at: number; impact: number; cue: number | null } } | null = null;
+  /** 11-25 提前 2 拍：已定好出招拍、还没起手的机制作废（换阶段 / 被眩晕 / 脱战）——撤掉它登记的判定拍 */
+  private dropPending() { if (this.pendingAb?.plan) this.beat?.removeCue(this.pendingAb.plan.cue); this.pendingAb = null; }
 
   constructor(
     private self: CombatUnit,
@@ -158,6 +160,7 @@ export class BossBrain {
       this.events.onEngage?.();
     }
 
+    if (this.pendingAb?.plan && this.self.status.isStunned) this.dropPending();   // 11-25 定好的出招拍被眩晕（钟鸣处决）打掉
     if (this.inCombat && fighting) {
       this.checkPhase();
       this.lockout = Math.max(0, this.lockout - dt);
@@ -177,6 +180,7 @@ export class BossBrain {
       this.phaseIndex++;
       const ph = this.phase;
       this.beat?.setPhase(this.phaseIndex);
+      if (this.pendingAb?.plan) this.dropPending();   // 11-25 换阶段：已定好拍的机制作废（含已登记的判定拍）
       this.events.onPhase?.(ph, this.phaseIndex);
       if (ph.onEnter) { const ab = this.ability(ph.onEnter); if (ab) this.use(ab, null); }
       this.gcd = 2;   // 转阶段给玩家喘口气
@@ -185,7 +189,7 @@ export class BossBrain {
 
   private tryAbility(player: CombatUnit, dt = 0) {
     // 11-25 钟鸣节拍：已选中的机制在等拍点（阶段换掉了这招就作废重选）
-    if (this.pendingAb && !this.phase.abilities.includes(this.pendingAb.ab.id)) this.pendingAb = null;
+    if (this.pendingAb && !this.phase.abilities.includes(this.pendingAb.ab.id)) this.dropPending();
     let ab: BossAbility;
     if (this.pendingAb) ab = this.pendingAb.ab;
     else {
@@ -197,6 +201,30 @@ export class BossBrain {
     if (this.beat && BELL.quant) {
       // 出招对齐拍点：红圈落地 / 读条完成那一刻落在拍上（前摇伸缩 ±15%）；本帧对不上就等，最多等该招冷却的 15%
       const base = ab.kind === 'groundSlam' ? ab.telegraph : ab.kind === 'cast' ? ab.castTime : 0;
+      // 11-25 提前 2 拍（?off=bellcue2 关）：选中机制时就定好落地拍（≥ 2 拍以后），立刻登记判定拍，到点再起手——金环 / 时间轴能提前 2 拍收缩
+      if (BELL.cue2) {
+        const B = this.beat, now = B.t, tol = BELL_RULES.quantTol, w0 = this.pendingAb?.waited ?? 0;
+        let pl = this.pendingAb?.plan;
+        if (pl && now > pl.impact - (base > 0 ? base * (1 - tol) : -Math.max(0.035, dt * 1.05))) { this.dropPending(); pl = undefined; }   // 错过了（不该发生：眩晕会先撤）
+        if (!pl) {
+          const impact = B.nextBeat(now + Math.max(2 * B.period, base * (1 - tol)) - 1e-6);
+          const start = impact - now <= base * (1 + tol) ? now : impact - base;
+          if (w0 + (start - now) <= maxWaitFor(ab.cooldown)) { pl = { at: start, impact, cue: B.addCue(impact) }; this.pendingAb = { ab, waited: w0, plan: pl }; }
+        }
+        if (pl) {
+          if (now < pl.at - 1e-9) { this.pendingAb!.waited += dt; return; }
+          const L = Math.max(0, pl.impact - now), q = this.quant; q.n++;
+          q.maxWaitRatio = Math.max(q.maxWaitRatio, ab.cooldown > 0 ? this.pendingAb!.waited / ab.cooldown : 0);
+          if (base > 0) { q.maxStretchErr = Math.max(q.maxStretchErr, Math.abs(L / base - 1)); q.maxImpactErrMs = Math.max(q.maxImpactErrMs, Math.abs(B.nearest(now + L).delta) * 1000); }
+          else q.maxImpactErrMs = Math.max(q.maxImpactErrMs, Math.abs(now - pl.impact) * 1000);
+          const c = pl.cue; this.pendingAb = null;
+          this.use(ab, player, base > 0 ? L : undefined);
+          if (this.casting && this.casting.ab === ab) this.casting.cue = c;
+          this.gcd = this.def.globalCooldown;
+          return;
+        }
+        // 等不起（超过该招冷却的 15%）：退回原量化（本帧对拍 / 等下一拍），判定拍起手时才登记
+      }
       const plan = alignLead(this.beat, this.beat.t, base, undefined, Math.max(0.02, dt * 1.05));   // 立即生效的招式：本帧刚过拍（容差一帧）
       const w = this.pendingAb?.waited ?? 0;
       if (!plan && w + dt <= maxWaitFor(ab.cooldown)) { this.pendingAb = { ab, waited: w + dt }; return; }
@@ -291,7 +319,7 @@ export class BossBrain {
   /** 脱战/团灭：回满血、回到第一阶段、清掉所有机制 */
   private reset() {
     this.inCombat = false;
-    this.pendingAb = null;
+    this.dropPending();
     if (this.beat) { bellDisengage(this.beat); this.bellSrc = null; this.beat.reset(); }
     this.phaseIndex = 0;
     this.cds.clear();

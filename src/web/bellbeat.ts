@@ -3,10 +3,10 @@
 // 这里只做：读开关、挑当前在打的首领钟、翻滚 / 重击命中送判定、钟声音效、地面金环收缩提示、底部钟铃时间轴、回响 5 格、
 // PERFECT 文字、完美金色冲击波 + 打击感放大、钟鸣爆发演出（金钟虚影 + 冲击波）、外部技能手感表接入。
 // 只用现有管线：GameAudio.extTone（合成钟声，非整数泛音）、bossfx.shockwave / pillar、vfx.fx / live、models.makeRing、three 程序几何；不加外部资源。
-// 开关：?off=bellbeat 全关（不建 DOM、不建网格、不判定，首领也不量化）；子开关 bellquant / bellburst / bellfeel / bellhud / bellring / bellsfx / bellfx / skillfeel / bellheavy / bellwide（窗口回到 200 / 150）/ bellcueonly（每拍都判定）
+// 开关：?off=bellbeat 全关（不建 DOM、不建网格、不判定，首领也不量化）；子开关 bellquant / bellburst / bellfeel / bellhud / bellring / bellsfx / bellfx / skillfeel / bellheavy / bellwide（窗口回到 200 / 150）/ bellcueonly（每拍都判定）/ bellcue2（金环前 1 拍收缩、首领不提前定拍）
 import * as THREE from 'three';
 import type { Ctx, Enemy } from './main';
-import { BELL, BELL_RULES, BellBeatFight, BellListener, BellSource, BellTone, BeatTick, JudgeResult, bellActive, bellFlagsFromOff, bellOn } from '../core/BellBeat';
+import { BELL, BELL_RULES, BellBeatFight, BellListener, BellSource, BellTone, BeatTick, JudgeResult, bellActive, bellFlagsFromOff, bellOn, cueLeadBeats } from '../core/BellBeat';
 import { SKILL_FEEL } from '../core/SkillFeel';
 import { FEEL_TABLE } from '../core/HitFeel';
 import type { ResolvedSkill } from '../core/types';
@@ -62,6 +62,8 @@ function buildHud() {
 #bell-hud .bh-m{position:absolute;top:50%;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50% 50% 40% 40%;background:#c8a050;box-shadow:0 0 4px #ffb020;opacity:.9}
 #bell-hud .bh-m.ac{width:16px;height:16px;margin:-8px 0 0 -8px;background:#ffd878;box-shadow:0 0 10px #ffc040}
 #bell-hud .bh-m.hit{background:#fff6d0;box-shadow:0 0 14px #fff}
+#bell-hud .bh-m.arm{background:#ffe9a0;box-shadow:0 0 12px #ffc040,0 0 0 2px rgba(255,220,120,.55);animation:bharm .25s infinite alternate}
+@keyframes bharm{from{filter:brightness(1)}to{filter:brightness(1.5)}}
 #bell-hud .bh-m.dim{width:4px;height:4px;margin:-2px 0 0 -2px;border-radius:50%;background:rgba(200,160,80,.45);box-shadow:none;opacity:.6}
 #bell-hud .bh-row{display:flex;align-items:center;justify-content:center;gap:6px;margin-bottom:5px}
 #bell-hud .bh-c{width:16px;height:16px;transform:rotate(45deg);border:1px solid rgba(255,208,96,.6);background:rgba(30,20,8,.6)}
@@ -99,19 +101,21 @@ function hudFrame(src: BellSource | null) {
   if (!src || !fight) { hud.root.style.display = 'none'; return; }
   hud.root.style.display = 'block';
   const c = src.clock, t = c.t, W = hud.track.clientWidth || 440, J = 0.16;
-  const winPx = (fight.windowMs / 1000) / HORIZON * W * (1 - J);
+  const H = Math.max(HORIZON, c.period * (cueLeadBeats() + 0.6));   // 慢拍首领也至少看得到提前提示的那几拍
+  const winPx = (fight.windowMs / 1000) / H * W * (1 - J);
   (hud.track.children[0] as HTMLDivElement).style.width = `${Math.max(4, winPx)}px`;
   // 11-25 只判定出招拍（?off=bellcueonly 关）：判定拍 = 钟铃（首领出招对齐的那一拍）；空拍弱化成小点
   const cueOnly = bellOn('cueonly');
-  const beats = c.beats(t - 0.25, t + HORIZON);
+  const beats = c.beats(t - 0.25, t + H), armT = c.period * cueLeadBeats();
   hud.marks.forEach((m, i) => {
     const b = beats[i];
     if (!b) { m.style.display = 'none'; return; }
-    const x = J + (b.time - t) / HORIZON * (1 - J);
+    const x = J + (b.time - t) / H * (1 - J);
     m.style.display = x < -0.02 || x > 1.02 ? 'none' : 'block';
     m.style.left = `${(x * 100).toFixed(2)}%`;
     const cue = !cueOnly || c.isCue(b.time);
-    m.className = !cue ? 'bh-m dim' : `bh-m${b.accent || cueOnly ? ' ac' : ''}${Math.abs(b.time - t) * 1000 <= fight!.windowMs / 2 ? ' hit' : ''}`;
+    // 判定拍进入提前提示范围（和金环开始收缩同一刻）= arm（亮起脉动）
+    m.className = !cue ? 'bh-m dim' : `bh-m${b.accent || cueOnly ? ' ac' : ''}${cueOnly && b.time - t <= armT && b.time > t ? ' arm' : ''}${Math.abs(b.time - t) * 1000 <= fight!.windowMs / 2 ? ' hit' : ''}`;
   });
   hud.cells.forEach((cell, i) => cell.classList.toggle('on', i < fight!.echo));
   hud.root.classList.toggle('full', fight.burstReady);
@@ -140,7 +144,7 @@ function ringFrame(src: BellSource | null) {
   let k: number, near: boolean, idle = false;
   if (bellOn('cueonly')) {
     // 11-25 只判定出招拍：金环只为判定拍收缩（拍前 1 拍开始，到拍点收到最小）；没有临近的判定拍 = 外环隐藏、内环淡显
-    const nc = c.nextCue(t - half), lead = p;
+    const nc = c.nextCue(t - half), lead = p * cueLeadBeats();   // 11-25 提前 2 拍（?off=bellcue2 → 1 拍）
     near = !!nc && Math.abs(nc.time - t) <= half;
     if (nc && nc.time - t <= lead) k = Math.min(1, Math.max(0, (nc.time - t) / lead));
     else { k = 1; idle = !near; }
