@@ -180,7 +180,7 @@ import { bindRegional, regionalUpdate, regionalOnZone, repSave, repLoad, repOnQu
 import { bindExplore, exBuild, exShow, exUpdate, exSave, exLoad, exNoteCast, sprintMul, exDebug, exState, exClock, exInteract } from './explore';
 import { wbSoulCheck } from './worldboss';
 import { bindPackBoss, packBossHud } from './packboss';
-import { bindBellBeat, bellTick, bellOnDodge, bellBurstKey, bellBlurFrame } from './bellbeat';   // 11-25 钟鸣节拍战（?off=bellbeat 全关）
+import { bindBellBeat, bellTick, bellOnDodge, bellBurstKey, bellBlurFrame, bellCamFrame } from './bellbeat';   // 11-25 钟鸣节拍战（?off=bellbeat 全关）
 import { bindPackDungeon, packDungeonUpdate, packDungeonHere, enterPackDungeon, packDungeonEntry, packDungeonEnd, packDungeonState, packDungeonUnits, packDungeons } from './packdungeon';   // v1.2.16 内容包小副本
 import { bindPackRt, packEvent } from './packrt';   // v1.1.1 内容包战斗运行时
 import { bindExtKey, extKeyUpdate, extKeyUse } from './extkey';   // v1.1.1 扩展按键（第 7 键）
@@ -2077,6 +2077,7 @@ function updateCamera(dt: number) {
   if (feel.push > 0.001) { const k = feel.push * feel.push * 0.35; camera.position.x += feel.dirX * k; camera.position.z += feel.dirZ * k; }   // v1.2.56 方向震屏
   if (lookUp > 0) camera.position.y = Math.max(camera.position.y - lookUp * 1.6, player.pos.y + 0.7);
   camera.lookAt(lookUp > 0 ? tgt.clone().add(new THREE.Vector3(0, Math.tan(lookUp * 1.9) * d, 0)) : tgt);
+  bellCamFrame();   // 11-25 钟鸣战斗特写 B：爆发时推近首领、约 1 秒后平滑回到上面这个跟随机位（?off=bellcam；不改 camYaw，移动方向不变）
   { const ov = (window as unknown as { __camOv?: number[] }).__camOv; if (ov) { camera.position.set(ov[0], ov[1], ov[2]); camera.lookAt(ov[3], ov[4], ov[5]); } }   // v1.2.35 截图工具（dev/cmpshots.mjs）定机位
   sky.position.copy(camera.position);
   cineSnapShadow(sun, shadowCenter(player.pos), demoSunDist(cineSunOffset(_sunOff, dayNightOn(), gameClock().h + gameClock().m / 60))); /* 11-14 第 2 / 8 步；11-17g Demo 前推 + 160 m */

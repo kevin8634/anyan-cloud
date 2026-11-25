@@ -4,13 +4,13 @@
 // PERFECT 文字、完美金色冲击波 + 打击感放大、钟鸣爆发演出（金钟虚影 + 冲击波）、外部技能手感表接入。
 // 只用现有管线：GameAudio.extTone（合成钟声，非整数泛音）、bossfx.shockwave / pillar、vfx.fx / live、models.makeRing、three 程序几何；不加外部资源。
 // 开关：?off=bellbeat 全关（不建 DOM、不建网格、不判定，首领也不量化）；子开关 bellquant / bellburst / bellfeel / bellhud / bellring / bellsfx / bellfx / skillfeel / bellheavy / bellwide（窗口回到 200 / 150）/ bellcueonly（每拍都判定）/ bellcue2（金环前 1 拍收缩、首领不提前定拍）
-//   / bellslow（完美翻滚子弹时间 + 径向模糊）；设置「战斗特写」关 = 等同 bellslow（+ bellcam）
+//   / bellslow（完美翻滚子弹时间 + 径向模糊）/ bellcam（钟鸣爆发镜头特写）；设置「战斗特写」关 = 等同 bellslow + bellcam
 import * as THREE from 'three';
 import type { Ctx, Enemy } from './main';
 import { BELL, BELL_RULES, BellBeatFight, BellListener, BellSource, BellTone, BeatTick, JudgeResult, bellActive, bellFlagsFromOff, bellOn, cueLeadBeats } from '../core/BellBeat';
 import { SKILL_FEEL } from '../core/SkillFeel';
 import { FEEL_TABLE, slowCurve } from '../core/HitFeel';
-import { BELL_CAM, blurOf } from '../core/BellCam';
+import { BELL_CAM, bellBouncePose, blurOf, camWeight } from '../core/BellCam';
 import type { ResolvedSkill } from '../core/types';
 import type { BellDifficulty } from '../core/BellBeat';
 import { dgxRun } from './dungeonplus';
@@ -174,7 +174,7 @@ function goldBurstAt(p: { x: number; z: number }, r: number) {
 }
 /** 金钟虚影：程序车削钟形（不加资源），自上而下压落、放大、淡出 */
 let bellGeo: THREE.LatheGeometry | null = null;
-function bellGhost(p: { x: number; z: number }, y0: number) {
+function bellGhost(p: { x: number; z: number }, y0: number, bounce = false) {
   if (!bellOn('fx')) return;
   if (!bellGeo) {
     const pts = [[0.05, 2.2], [0.55, 2.15], [0.8, 1.95], [0.9, 1.5], [1.0, 0.9], [1.25, 0.35], [1.55, 0.05], [1.6, 0]].map(([x, y]) => new THREE.Vector2(x, y));
@@ -185,6 +185,10 @@ function bellGhost(p: { x: number; z: number }, y0: number) {
   (mat as THREE.Material).userData.outlineParameters = { visible: false };
   m.renderOrder = 6;
   m.position.set(p.x, y0 + 5, p.z);
+  if (bounce) {   // 11-25 战斗特写 B（?off=bellcam）：落下 → 触地压扁 → 弹回两下 → 淡出（core/BellCam.ts bellBouncePose）
+    live(m, 1.5, k => { const q = bellBouncePose(k), s0 = 1.35 + 0.35 * k; m.position.y = y0 + q.y; m.scale.set(s0 * q.sxz, s0 * q.sy, s0 * q.sxz); m.rotation.y += 0.015; mat.opacity = q.op * 0.6; });
+    return;
+  }
   live(m, 1.3, k => {
     const drop = Math.min(1, k / 0.25), e = 1 - Math.pow(1 - drop, 3);
     m.position.y = y0 + 5 - 4.2 * e;
@@ -196,7 +200,7 @@ function bellGhost(p: { x: number; z: number }, y0: number) {
 
 // ---------------------------------------------------------------- 11-25 战斗特写（core/BellCam.ts；?off=bellslow / bellcam，设置「战斗特写」关 = 两个都关）
 /** 特写开关：URL 子开关 + 设置面板「战斗特写」 */
-const camFeature = (k: 'slow') => bellOn(k) && CX?.settings?.bellCam !== false;
+const camFeature = (k: 'slow' | 'cam') => bellOn(k) && CX?.settings?.bellCam !== false;
 /** A：完美翻滚子弹时间（只慢玩家 / 特效 / 镜头；首领与节拍时钟走 feel.beatScale，见 main.ts bdt） */
 function bulletTime() {
   if (!camFeature('slow')) return;
@@ -215,6 +219,41 @@ export function bellBlurFrame() {
   CX.pipeline.setRadialBlur(k, cx, cy); blurWas = true;
 }
 let blurWas = false;
+
+/** B：钟鸣爆发特写（真实时间计时；镜头在 main.ts updateCamera 算完跟随机位后由 bellCamFrame 叠加，不改 camYaw / camPitch / camDist） */
+let cam: { t0: number; unit: { getPos(): { x: number; z: number } }; y: number } | null = null;
+function startBurstCam(src: BellSource, center: { x: number; z: number }) {
+  if (!camFeature('cam') || !CX.camera) return;
+  const u = src.unit as unknown as { rig?: { root: THREE.Object3D }; pos?: { y: number }; alive: boolean };
+  // 首领胸口高度：模型包围盒 60%（拿不到 = 2 米）
+  let y = (u.pos?.y ?? CX.player?.pos.y ?? 0) + 2;
+  if (u.rig?.root) { const b = new THREE.Box3().setFromObject(u.rig.root); if (isFinite(b.min.y) && b.max.y > b.min.y) y = b.min.y + Math.min(6, (b.max.y - b.min.y) * 0.6); }
+  cam = { t0: performance.now(), unit: u.alive ? src.unit : { getPos: () => center }, y };
+  const C = BELL_CAM;
+  CX.feel.slowMo(C.camSlowHold, C.camSlowScale, C.camSlowIn, C.camSlowOut, 'burst');
+}
+const _p0 = new THREE.Vector3(), _q0 = new THREE.Quaternion(), _b = new THREE.Vector3(), _p1 = new THREE.Vector3(), _m = new THREE.Matrix4(), _q1 = new THREE.Quaternion(), _up = new THREE.Vector3(0, 1, 0);
+/**
+ * main.ts updateCamera 末尾（跟随机位 + 震屏都算好之后）调用：按 camWeight 在「原跟随机位」与「特写机位」之间插值。
+ * 特写机位 = 沿原镜头到首领胸口的视线推近到原距离 × camNear（≥ camMinDist）、朝向首领，视角收窄。权重回到 0 时就是原跟随镜头本身。
+ */
+export function bellCamFrame() {
+  if (!cam) return;
+  const camera = CX.camera, t = (performance.now() - cam.t0) / 1000, w = camWeight(t);
+  if (t >= BELL_CAM.camDur || !BELL.on) { cam = null; return; }   // 视角：updateCamera 每帧开头会把 fov 设回跟随值，这里不用还原
+  const bp = cam.unit.getPos();
+  _p0.copy(camera.position); _q0.copy(camera.quaternion);
+  _b.set(bp.x, cam.y, bp.z);
+  const dist = _p0.distanceTo(_b);
+  const want = Math.min(dist, Math.max(BELL_CAM.camMinDist, dist * BELL_CAM.camNear));
+  _p1.copy(_p0).sub(_b).setLength(want).add(_b);
+  // 推近时别钻进玩家身体：离玩家胸口不到 camClear 米就退回一点（最多退回原机位）
+  if (CX.player) { const pp = CX.player.pos; for (let L = want; L < dist && Math.hypot(_p1.x - pp.x, _p1.y - (pp.y + 1.2), _p1.z - pp.z) < BELL_CAM.camClear; L = Math.min(dist, L + 0.4)) _p1.copy(_p0).sub(_b).setLength(L).add(_b); }
+  _m.lookAt(_p1, _b, _up); _q1.setFromRotationMatrix(_m);
+  camera.position.lerpVectors(_p0, _p1, w);
+  camera.quaternion.slerpQuaternions(_q0, _q1, w);
+  camera.fov *= 1 - (1 - BELL_CAM.camFov) * w; camera.updateProjectionMatrix();
+}
 
 // ---------------------------------------------------------------- 难度（脚本首领登记时自带；BossBrain 首领按当前副本补）
 function webDiff(): BellDifficulty { return (dgxRun()?.diff as BellDifficulty | undefined) ?? 'normal'; }
@@ -244,7 +283,10 @@ const listener: BellListener = {
   onBurst: (center, radius, src) => {
     bell(toneOf(src), 0.32, 3.2, 0.5); bell('deep', 0.2, 3.6, 0.5);
     const y = CX.player?.pos.y ?? 0;
-    bellGhost(center, y);
+    const camOn = camFeature('cam');
+    // 11-25 战斗特写 B：金钟虚影落在首领身上并弹回；镜头推近首领 + 慢放（?off=bellcam / 设置「战斗特写」关 = 原演出）
+    if (camOn) { const u = src.unit; bellGhost(u.alive ? u.getPos() : center, y, true); startBurstCam(src, center); }
+    else bellGhost(center, y);
     if (bellOn('fx')) {
       BFX.shockwave(center, radius, GOLD, 0.6, 0.12);
       window.setTimeout(() => BFX.shockwave(center, radius * 1.25, GOLD2, 0.7, 0.08), 160);
