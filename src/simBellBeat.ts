@@ -3,7 +3,8 @@
 //      关   = ?off=bellbeat（原行为基线）；机器人按反应时间翻滚（落地前 0.2 秒 ±80ms）、技能好了就放
 //      随手 = 节拍开，机器人打法不变（看量化本身对 TTK 的影响 + 不看拍时的「顺带完美」率）
 //      踩拍 = 节拍开，机器人对着拍翻滚（落地拍 −30ms ±50ms）、重击等最近一拍再放（±50ms），回响满了立刻爆发
-//      踩拍+空滚 = 踩拍 + 没有威胁时也在拍上空滚刷回响（设计允许「拍点内翻滚 = 完美」，这里量一下上限）
+//      踩拍+空滚 = 踩拍 + 没有威胁时也在拍上空滚刷回响（第一 / 二轮设计允许；11-25 第三轮「只判定出招拍」后空拍不判定，这档只用来确认空滚已刷不了层）
+//    11-25 第三轮（只判定出招拍，?off=bellcueonly 关）：踩拍型重击只等「不砸自己的判定拍」（3 秒内有就等，没有就直接放）；砸自己的判定拍留给翻滚
 //    输出：完美率（完美 / 判定次数）、回响获得次数、爆发次数、TTK 与相对「关」的变化、出招量化误差（前摇伸缩、等待占原节奏比、落点离拍误差）
 // 2) 长副本 / 深渊脚本首领（web/raid.ts，命令行跑不了 three.js）：只验节拍表 + snapDelay 量化在 ±15% 内、对齐成功率
 // 3) 关闭对照：BELL_OFF=bellbeat npm run bellbeat:parity 与原快照逐事件比对（见 simBellParity.ts）
@@ -32,7 +33,7 @@ class U implements CombatUnit {
 
 type Mode = 'off' | 'naive' | 'rhythm' | 'farm';
 const MODE_NAME: Record<Mode, string> = { off: '关    ', naive: '随手  ', rhythm: '踩拍  ', farm: '踩拍+空滚' };
-interface FightResult { ttk: number; killed: boolean; judged: number; perfect: number; perfDodge: number; perfHeavy: number; echo: number; bursts: number; hitsTaken: number; rolls: number;
+interface FightResult { ttk: number; killed: boolean; empty: number; judged: number; perfect: number; perfDodge: number; perfHeavy: number; echo: number; bursts: number; hitsTaken: number; rolls: number;
   q: { n: number; stretch: number; wait: number; impactMs: number; unaligned: number }; mechPerMin: number }
 
 function fight(def: BossDef, bossHp: number, mode: Mode, seed: number, diff: BellDifficulty = 'normal'): FightResult {
@@ -93,7 +94,16 @@ function fight(def: BossDef, bossHp: number, mode: Mode, seed: number, diff: Bel
     if (!dr.rolling) {
       if (basicCd <= 0) { fx.dealDamage(b, base, 'physical', p); basicCd = 1.2; }
       if (heavyCd <= 0 && heavyAt === null) {
-        heavyAt = (mode === 'rhythm' || mode === 'farm') && f ? t + (f.clock.nextBeat(ct) - ct) + gauss(0.05) : t;
+        if ((mode === 'rhythm' || mode === 'farm') && f) {
+          if (BELL.cueonly) {
+            // 只判定出招拍：等 3 秒内第一个不砸自己的判定拍（砸自己的那拍要翻滚，翻滚中不能出手）；没有就直接放
+            const threats: number[] = [];
+            for (const tg of bb.activeTelegraphs) if (Math.hypot(tg.pos.x - p.pos.x, tg.pos.z - p.pos.z) <= tg.radius) threats.push(ct + tg.remaining);
+            if (bb.isCasting) for (const e of castEnds) if (e > t) threats.push(ct + (e - t));
+            const cue = f.clock.cues(ct + 0.03, ct + 3).find(c => !threats.some(x => Math.abs(x - c.time) < 0.06));
+            heavyAt = cue ? t + (cue.time - ct) + gauss(0.05) : t;
+          } else heavyAt = t + (f.clock.nextBeat(ct) - ct) + gauss(0.05);
+        } else heavyAt = t;
       }
       if (heavyAt !== null && t >= heavyAt) { fx.dealDamage(b, base * 3.5 * (f?.heavyDamageMul() ?? 1), 'physical', p);   // 完美重击 +perfectHeavyDmg（?off=bellheavy / BELL_OFF=bellheavy 关）
         f?.judge('heavy'); heavyCd = 5; heavyAt = null; }
@@ -107,7 +117,7 @@ function fight(def: BossDef, bossHp: number, mode: Mode, seed: number, diff: Bel
   }
   const st = f?.stats;
   const q = bb.quant;
-  return { ttk: t, killed: !b.alive, judged: st?.judged ?? 0, perfect: st?.perfect ?? 0, perfDodge: st?.perfectDodge ?? 0, perfHeavy: st?.perfectHeavy ?? 0, echo: st?.echoGained ?? 0, bursts: st?.bursts ?? 0,
+  return { ttk: t, killed: !b.alive, empty: st?.empty ?? 0, judged: st?.judged ?? 0, perfect: st?.perfect ?? 0, perfDodge: st?.perfectDodge ?? 0, perfHeavy: st?.perfectHeavy ?? 0, echo: st?.echoGained ?? 0, bursts: st?.bursts ?? 0,
     hitsTaken, rolls: st?.judgedDodge ?? 0, q: { n: q.n, stretch: q.maxStretchErr, wait: q.maxWaitRatio, impactMs: q.maxImpactErrMs, unaligned: q.unaligned }, mechPerMin: mech / (t / 60) };
 }
 
@@ -130,7 +140,9 @@ const avg = (a: number[]) => a.reduce((s, x) => s + x, 0) / Math.max(1, a.length
 const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
 console.log('== 1. 一对一首领战（每种打法 10 个种子取平均；玩家输出固定，基线约 120 秒）==');
 const table: string[] = [];
-const summary: Record<Mode, { perf: number[]; dTtk: number[]; bursts: number[]; echo: number[] }> = { off: { perf: [], dTtk: [], bursts: [], echo: [] }, naive: { perf: [], dTtk: [], bursts: [], echo: [] }, rhythm: { perf: [], dTtk: [], bursts: [], echo: [] }, farm: { perf: [], dTtk: [], bursts: [], echo: [] } };
+type Sum = { perf: number[]; dTtk: number[]; bursts: number[]; echo: number[]; ttk: number[]; empty: number[]; hits: number[] };
+const mk = (): Sum => ({ perf: [], dTtk: [], bursts: [], echo: [], ttk: [], empty: [], hits: [] });
+const summary: Record<Mode, Sum> = { off: mk(), naive: mk(), rhythm: mk(), farm: mk() };
 let worstStretch = 0, worstWait = 0, worstImpact = 0, totalQ = 0, totalUn = 0;
 for (const B of BOSSES) {
   const tbl = bellTableForBoss(B.def);
@@ -147,21 +159,24 @@ for (const B of BOSSES) {
     const qn = rs.reduce((s, r) => s + r.q.n, 0), qun = rs.reduce((s, r) => s + r.q.unaligned, 0);
     const qs = Math.max(...rs.map(r => r.q.stretch)), qw = Math.max(...rs.map(r => r.q.wait)), qi = Math.max(...rs.map(r => r.q.impactMs));
     if (m !== 'off') { worstStretch = Math.max(worstStretch, qs); worstWait = Math.max(worstWait, qw); worstImpact = Math.max(worstImpact, qi); totalQ += qn; totalUn += qun; }
-    summary[m].perf.push(pr); summary[m].dTtk.push(d); summary[m].bursts.push(bursts); summary[m].echo.push(echo);
+    summary[m].perf.push(pr); summary[m].dTtk.push(d); summary[m].bursts.push(bursts); summary[m].echo.push(echo); summary[m].ttk.push(ttk); summary[m].empty.push(avg(rs.map(r => r.empty))); summary[m].hits.push(avg(rs.map(r => r.hitsTaken)));
     const kills = rs.filter(r => r.killed).length;
     console.log(`    ${MODE_NAME[m]}：TTK ${ttk.toFixed(1)}s（${m === 'off' ? '基线' : (d >= 0 ? '+' : '') + pct(d)}）击杀 ${kills}/10  机制 ${avg(rs.map(r => r.mechPerMin)).toFixed(1)}/分`
-      + (m === 'off' ? `  受击 ${avg(rs.map(r => r.hitsTaken)).toFixed(1)}（含近战）` : `  受击 ${avg(rs.map(r => r.hitsTaken)).toFixed(1)}  完美率 ${pct(pr)}（翻滚 ${avg(rs.map(r => r.perfDodge)).toFixed(1)} / 重击 ${avg(rs.map(r => r.perfHeavy)).toFixed(1)} / 判定 ${(judged / rs.length).toFixed(1)}）  回响 ${echo.toFixed(1)}  爆发 ${bursts.toFixed(2)}`
+      + (m === 'off' ? `  受击 ${avg(rs.map(r => r.hitsTaken)).toFixed(1)}（含近战）` : `  受击 ${avg(rs.map(r => r.hitsTaken)).toFixed(1)}  完美率 ${pct(pr)}（翻滚 ${avg(rs.map(r => r.perfDodge)).toFixed(1)} / 重击 ${avg(rs.map(r => r.perfHeavy)).toFixed(1)} / 判定 ${(judged / rs.length).toFixed(1)} / 空拍不判定 ${avg(rs.map(r => r.empty)).toFixed(1)}）  回响 ${echo.toFixed(1)}  爆发 ${bursts.toFixed(2)}`
       + `  量化：出招 ${(qn / rs.length).toFixed(1)} 次 前摇伸缩≤${pct(qs)} 等待≤原节奏${pct(qw)} 落点离拍≤${qi.toFixed(1)}ms 未对齐 ${qun}`));
     table.push([B.name, m, ttk.toFixed(1), m === 'off' ? '' : pct(d), m === 'off' ? '' : pct(pr), echo.toFixed(1), bursts.toFixed(2)].join(','));
   }
 }
 console.log('\n  汇总（各首领平均）：');
-for (const m of ['naive', 'rhythm', 'farm'] as Mode[]) console.log(`    ${MODE_NAME[m]}：完美率 ${pct(avg(summary[m].perf))}  回响 ${avg(summary[m].echo).toFixed(1)}/场  爆发 ${avg(summary[m].bursts).toFixed(2)}/场  TTK 变化 ${(avg(summary[m].dTtk) >= 0 ? '+' : '') + pct(avg(summary[m].dTtk))}`);
+console.log(`    关    ：TTK ${avg(summary.off.ttk).toFixed(1)}s  受击 ${avg(summary.off.hits).toFixed(1)}`);
+for (const m of ['naive', 'rhythm', 'farm'] as Mode[]) console.log(`    ${MODE_NAME[m]}：TTK ${avg(summary[m].ttk).toFixed(1)}s  受击 ${avg(summary[m].hits).toFixed(1)}  空拍不判定 ${avg(summary[m].empty).toFixed(1)}/场  完美率 ${pct(avg(summary[m].perf))}  回响 ${avg(summary[m].echo).toFixed(1)}/场  爆发 ${avg(summary[m].bursts).toFixed(2)}/场  TTK 变化 ${(avg(summary[m].dTtk) >= 0 ? '+' : '') + pct(avg(summary[m].dTtk))}`);
 check(worstStretch <= BELL_RULES.quantTol + 1e-9, `出招量化：前摇 / 读条伸缩最大 ${pct(worstStretch)}（≤ 15%）`);
 check(worstWait <= BELL_RULES.quantTol + 1e-9, `出招量化：等拍最长占该招冷却 ${pct(worstWait)}（≤ 15%）`);
 check(worstImpact <= 20.5, `出招量化：落点离拍最大 ${worstImpact.toFixed(1)}ms（有前摇的招式 0ms；召唤 / 毒池这类立即生效的招式在过拍那一帧出，容差 max(20ms, 1 帧)）`);
 console.log(`    量化共 ${totalQ} 次，等满 15% 仍未对齐（按原时机出招）${totalUn} 次（${pct(totalUn / Math.max(1, totalQ))}）`);
 check(avg(summary.rhythm.perf) > avg(summary.naive.perf), '踩拍打法完美率高于随手打法');
+console.log(`    踩拍 vs 随手 TTK：${avg(summary.rhythm.ttk).toFixed(1)}s vs ${avg(summary.naive.ttk).toFixed(1)}s（${avg(summary.rhythm.ttk) < avg(summary.naive.ttk) ? '踩拍更快' : '踩拍不比随手快'}）；逐首领踩拍更快 ${summary.rhythm.ttk.filter((x, i) => x < summary.naive.ttk[i]).length}/${summary.rhythm.ttk.length}`);
+if (BELL.cueonly) console.log(`    空滚（farm）比踩拍多回响 ${(avg(summary.farm.echo) - avg(summary.rhythm.echo)).toFixed(1)}/场（只判定出招拍：空拍翻滚不判定，空滚刷层已无意义）`);
 
 if (ONLY1) { console.log(fails ? `\n${fails} 项未通过` : '\n全部通过'); if (fails) process.exitCode = 1; }
 else {
@@ -201,6 +216,7 @@ console.log('\n== 3. 判定 / 回响 / 爆发 ==');
   const add = new U('A', 'enemy', 100, { x: 3, z: 0 });
   const far = new U('F', 'enemy', 100, { x: 30, z: 0 });
   const fN = new BellBeatFight({ key: 't', clock: c, unit: boss, diff: 'normal', quant: { n: 0, maxStretchErr: 0, maxWaitRatio: 0, maxImpactErrMs: 0, unaligned: 0 }, engagedAt: 0 });
+  for (let i = 1; i <= 12; i++) c.addCue(i);   // 以下单元测试的拍都当判定拍（首领出招拍）；只判定出招拍的专项测试在后面
   const hN = windowFor('normal') / 2, hH = windowFor('heroic') / 2;   // 半宽（毫秒）：bellwide 开 150 / 100，关 100 / 75
   c.t = 1 + (hN - 1) / 1000; check(fN.judge('dodge')!.perfect, `普通：拍后 ${hN - 1}ms 翻滚 = 完美（窗口 ${hN * 2}ms 总宽）`);
   c.t = 2 + (hN + 1) / 1000; check(!fN.judge('dodge')!.perfect && fN.echo === 1, `普通：拍后 ${hN + 1}ms = 落拍，不扣层（回响仍 1）`);
@@ -221,6 +237,17 @@ console.log('\n== 3. 判定 / 回响 / 爆发 ==');
     c.t = 10.05; check(Math.abs(fM.heavyDamageMul() - (1 + BELL_RULES.perfectHeavyDmg)) < 1e-9, `完美重击（拍后 50ms）伤害 ×${(1 + BELL_RULES.perfectHeavyDmg).toFixed(2)}`);
     c.t = 10.4; check(fM.heavyDamageMul() === 1, '落拍重击伤害 ×1');
     BELL.heavy = false; c.t = 11.0; check(fM.heavyDamageMul() === 1 && fM.judge('heavy')!.perfect, '?off=bellheavy：仍判定完美 / 叠回响，但不加伤'); BELL.heavy = true; }
+  // 11-25 只判定出招拍（?off=bellcueonly 关）
+  { const c2 = new BeatClock(tbl); const f2 = new BellBeatFight({ ...fN.src, clock: c2, diff: 'normal' }); const h = windowFor('normal') / 2;
+    check(c2.addCue(3.02) === 3 && c2.addCue(4.1) === null, '判定拍登记：离拍 ≤35ms 记到那一拍，对不上拍的出招不算判定拍');
+    c2.t = 2; const e = f2.judge('dodge')!;
+    if (BELL.cueonly) {
+      check(!!e.empty && !e.perfect && f2.stats.judged === 0 && f2.stats.empty === 1, '只判定出招拍：空拍（2 拍）翻滚 = 不判定（不计完美率，不叠回响）');
+      c2.t = 3 + (h - 1) / 1000; check(f2.judge('dodge')!.perfect && f2.echo === 1, `只判定出招拍：判定拍（3 拍）后 ${h - 1}ms 翻滚 = 完美`);
+      c2.addCue(5); c2.removeCue(5); c2.t = 5; check(!!f2.judge('heavy')!.empty, '读条被打断撤掉的判定拍不再判定');
+      c2.t = 3.05; check(Math.abs(f2.heavyDamageMul() - (1 + BELL_RULES.perfectHeavyDmg)) < 1e-9 && (c2.t = 2.0, f2.heavyDamageMul() === 1), '完美重击加成也只在判定拍上');
+    } else check(e.perfect, '?off=bellcueonly：每一拍都判定（空拍翻滚也算完美）');
+  }
   BELL.burst = false; const fx2 = new BellBeatFight(fN.src); c.t = 9; fx2.judge('dodge'); check(fx2.echo === 0 && fx2.stats.perfect === 1, '?off=bellburst：仍判定完美，但不叠回响、不能爆发');
   BELL.burst = true;
 }

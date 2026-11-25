@@ -186,13 +186,16 @@ function hudFrame() {
   hud.root.style.display = 'block';
   const c = fight.clock, t = c.t, W = hud.track.clientWidth || 440;
   hud.win.style.width = `${Math.max(4, (fight.windowMs / 1000) / HORIZON * W * (1 - J))}px`;
+  // 只判定出招拍（?off=bellcueonly 关）：判定拍 = 钟铃，空拍弱化成小点（同 web/bellbeat.ts）
+  const cueOnly = bellOn('cueonly');
   const beats = c.beats(t - 0.25, t + HORIZON);
   hud.marks.forEach((m, i) => {
     const b = beats[i]; if (!b) { m.style.display = 'none'; return; }
     const x = J + (b.time - t) / HORIZON * (1 - J);
     m.style.display = x < -0.02 || x > 1.02 ? 'none' : 'block';
     m.style.left = `${(x * 100).toFixed(2)}%`;
-    m.className = `bh-m${b.accent ? ' ac' : ''}${Math.abs(b.time - t) * 1000 <= fight!.windowMs / 2 ? ' hit' : ''}`;
+    const cue = !cueOnly || c.isCue(b.time);
+    m.className = !cue ? 'bh-m dim' : `bh-m${b.accent || cueOnly ? ' ac' : ''}${Math.abs(b.time - t) * 1000 <= fight!.windowMs / 2 ? ' hit' : ''}`;
   });
   hud.cells.forEach((cell, i) => { cell.classList.toggle('on', i < fight!.echo); cell.style.display = bellOn('burst') ? '' : 'none'; });
   hud.root.classList.toggle('full', fight.burstReady);
@@ -212,12 +215,23 @@ function floatText(p: Pos, s: string, color: string, big = false) {
 const ringO = ringMesh(0.62, 0.7, GOLD), ringI = ringMesh(0.29, 0.35, GOLD2); ringO.renderOrder = ringI.renderOrder = 5; scene.add(ringO, ringI);
 function ringFrame() {
   const show = !!fight && bellOn('ring'); ringO.visible = ringI.visible = show; if (!show) return;
-  const c = fight!.clock, t = c.t, nb = c.nextBeat(t), k = Math.min(1, Math.max(0, (nb - t) / c.period));
-  const near = Math.min(Math.abs(c.prevBeat(t) - t), nb - t) * 1000 <= fight!.windowMs / 2;
+  const c = fight!.clock, t = c.t, p = c.period, half = fight!.windowMs / 2000;
+  let k: number, near: boolean, idle = false;
+  if (bellOn('cueonly')) {
+    // 只为判定拍收缩（拍前 1 拍开始，到拍点最小）；没有临近判定拍 = 外环隐藏、内环淡显（同 web/bellbeat.ts）
+    const nc = c.nextCue(t - half), lead = p;
+    near = !!nc && Math.abs(nc.time - t) <= half;
+    if (nc && nc.time - t <= lead) k = Math.min(1, Math.max(0, (nc.time - t) / lead));
+    else { k = 1; idle = !near; }
+  } else {
+    const nb = c.nextBeat(t); k = Math.min(1, Math.max(0, (nb - t) / p));
+    near = Math.min(Math.abs(c.prevBeat(t) - t), nb - t) <= half;
+  }
+  ringO.visible = !idle;
   ringO.position.set(player.pos.x, 0.07, player.pos.z); ringI.position.set(player.pos.x, 0.06, player.pos.z);
   ringO.scale.setScalar(0.95 + (3.0 - 0.95) * k); ringI.scale.setScalar(0.95);
   (ringO.material as THREE.MeshBasicMaterial).opacity = near ? 1 : 0.25 + 0.55 * (1 - k);
-  (ringI.material as THREE.MeshBasicMaterial).opacity = near ? 0.9 : 0.3;
+  (ringI.material as THREE.MeshBasicMaterial).opacity = near ? 0.9 : idle ? 0.12 : 0.3;
 }
 
 // ---------------------------------------------------------------- 战斗状态
@@ -226,7 +240,7 @@ const dodge = new DodgeRoll();
 let player!: Unit, boss!: Unit, fx!: EffectSystem, brain!: BossBrain, entry!: BossEntry, table!: BellBeatTable, clock!: BeatClock;
 let fight: BellBeatFight | null = null, lastT = 0;
 let gameT = 0, fightT = 0, fightOn = false, killedAt: number | null = null, dmgScale = 1;
-let basicCd = 0, heavyCd = 0, lastDelta: { ms: number; kind: string; ok: boolean } | null = null;
+let basicCd = 0, heavyCd = 0, lastDelta: { ms: number; kind: string; ok: boolean; empty?: boolean } | null = null;
 const tele = new Map<number, THREE.Mesh>(), zones = new Map<number, THREE.Mesh>();
 let cast: { name: string; t: number; dur: number } | null = null;
 const facing: Pos = { x: 0, z: 1 };
@@ -242,7 +256,9 @@ function applyBpm() {
 }
 
 const listener: BellListener = {
-  onBeat: (b: BeatTick, src) => { if (b.accent) bell(src.clock.table.tone ?? 'bronze', 0.035 * 2, 1.4); else bell(src.clock.table.tone ?? 'bronze', 0.012 * 2, 0.35, 2); },
+  onBeat: (b: BeatTick, src) => {
+    if (bellOn('cueonly')) { if (src.clock.isCue(b.time)) bell(src.clock.table.tone ?? 'bronze', 0.04 * 2, 1.4); else bell(src.clock.table.tone ?? 'bronze', 0.006 * 2, 0.25, 2); return; }   // 判定拍响钟、空拍轻点
+    if (b.accent) bell(src.clock.table.tone ?? 'bronze', 0.035 * 2, 1.4); else bell(src.clock.table.tone ?? 'bronze', 0.012 * 2, 0.35, 2); },
   onPerfect: (r: JudgeResult, echo, src) => {
     if (bellOn('hud')) showPerfect(bellOn('burst') ? `回响 ${echo}/${BELL_RULES.echoMax}` : (r.kind === 'dodge' ? '拍点翻滚' : '拍点重击'));
     bell(src.clock.table.tone ?? 'bronze', 0.12, 1.6, 1.5);
@@ -348,10 +364,10 @@ function doRoll() {
 }
 function doBurst() {
   if (!fight || !bellOn('burst')) return;
-  if (!fight.burstReady) { toast(`回响 ${fight.echo}/${BELL_RULES.echoMax}：在钟声拍点上翻滚或重击命中首领来积累`, '#d8c090'); return; }
+  if (!fight.burstReady) { toast(`回响 ${fight.echo}/${BELL_RULES.echoMax}：${bellOn('cueonly') ? '在首领出招的钟铃拍上（金环收到最小时）' : '在钟声拍点上'}翻滚或重击命中首领来积累`, '#d8c090'); return; }
   fight.burst(player.getPos(), [boss]);
 }
-function noteJudge(r: JudgeResult | null | undefined) { if (r) lastDelta = { ms: r.deltaMs, kind: r.kind === 'dodge' ? '翻滚' : '重击', ok: r.perfect }; }
+function noteJudge(r: JudgeResult | null | undefined) { if (r) lastDelta = { ms: r.deltaMs, kind: r.kind === 'dodge' ? '翻滚' : '重击', ok: r.perfect, empty: r.empty }; }
 function engage() { if (!fightOn && boss.alive) { fightOn = true; brain.provoke(); } }
 
 /** 玩家技能的手感：手感表里有「左 / 右键套用 id」就按那个 id 查，缺字段回退该技能的现有值 */
@@ -495,10 +511,10 @@ function panelFrame(raw: number) {
   $('stats').innerHTML = [
     ['计时', `${fightT.toFixed(1)} 秒${killedAt !== null ? '（已击杀）' : fightOn ? '' : '（出手 / 翻滚开战）'}`],
     ['首领剩余血', `${Math.max(0, Math.round(boss.hp))} / ${boss.maxHp}（${(hpP * 100).toFixed(1)}%）· 阶段 ${brain.phaseIndex + 1} · ${clock.bpm} BPM`],
-    ['完美率', s ? `${pct(s.perfect, s.judged)}（${s.perfect}/${s.judged}；翻滚 ${s.perfectDodge}/${s.judgedDodge}，重击 ${s.perfectHeavy}/${s.judgedHeavy}）` : '—'],
+    ['完美率', s ? `${pct(s.perfect, s.judged)}（${s.perfect}/${s.judged}；翻滚 ${s.perfectDodge}/${s.judgedDodge}，重击 ${s.perfectHeavy}/${s.judgedHeavy}${s.empty ? `；空拍 ${s.empty} 次不判定` : ''}）` : '—'],
     ['回响', fight ? `${fight.echo}/${BELL_RULES.echoMax}（累计 ${s!.echoGained}）` : '—'],
     ['爆发次数', s ? `${s.bursts}${fight?.exec ? ` · 处决中 ${fight.exec.left.toFixed(1)}s` : ''}` : '—'],
-    ['上一下', lastDelta ? `${lastDelta.kind} ${lastDelta.ms >= 0 ? '+' : ''}${lastDelta.ms.toFixed(0)}ms ${lastDelta.ok ? '✓ 完美' : '落拍'}` : '—'],
+    ['上一下', lastDelta ? `${lastDelta.kind} ${lastDelta.ms >= 0 ? '+' : ''}${lastDelta.ms.toFixed(0)}ms ${lastDelta.ok ? '✓ 完美' : lastDelta.empty ? '空拍（不判定）' : '落拍'}` : '—'],
     ['受击', `${player.hitsTaken} 次 / ${Math.round(player.dmgTaken)}（训练场不死）`],
   ].map(([k, v]) => `<div><span>${k}</span>${v}</div>`).join('');
   $<HTMLDivElement>('hpfill').style.width = `${Math.max(0, hpP * 100)}%`;

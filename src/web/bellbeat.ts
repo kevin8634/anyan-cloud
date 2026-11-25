@@ -3,7 +3,7 @@
 // 这里只做：读开关、挑当前在打的首领钟、翻滚 / 重击命中送判定、钟声音效、地面金环收缩提示、底部钟铃时间轴、回响 5 格、
 // PERFECT 文字、完美金色冲击波 + 打击感放大、钟鸣爆发演出（金钟虚影 + 冲击波）、外部技能手感表接入。
 // 只用现有管线：GameAudio.extTone（合成钟声，非整数泛音）、bossfx.shockwave / pillar、vfx.fx / live、models.makeRing、three 程序几何；不加外部资源。
-// 开关：?off=bellbeat 全关（不建 DOM、不建网格、不判定，首领也不量化）；子开关 bellquant / bellburst / bellfeel / bellhud / bellring / bellsfx / bellfx / skillfeel / bellheavy / bellwide（窗口回到 200 / 150）
+// 开关：?off=bellbeat 全关（不建 DOM、不建网格、不判定，首领也不量化）；子开关 bellquant / bellburst / bellfeel / bellhud / bellring / bellsfx / bellfx / skillfeel / bellheavy / bellwide（窗口回到 200 / 150）/ bellcueonly（每拍都判定）
 import * as THREE from 'three';
 import type { Ctx, Enemy } from './main';
 import { BELL, BELL_RULES, BellBeatFight, BellListener, BellSource, BellTone, BeatTick, JudgeResult, bellActive, bellFlagsFromOff, bellOn } from '../core/BellBeat';
@@ -62,6 +62,7 @@ function buildHud() {
 #bell-hud .bh-m{position:absolute;top:50%;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50% 50% 40% 40%;background:#c8a050;box-shadow:0 0 4px #ffb020;opacity:.9}
 #bell-hud .bh-m.ac{width:16px;height:16px;margin:-8px 0 0 -8px;background:#ffd878;box-shadow:0 0 10px #ffc040}
 #bell-hud .bh-m.hit{background:#fff6d0;box-shadow:0 0 14px #fff}
+#bell-hud .bh-m.dim{width:4px;height:4px;margin:-2px 0 0 -2px;border-radius:50%;background:rgba(200,160,80,.45);box-shadow:none;opacity:.6}
 #bell-hud .bh-row{display:flex;align-items:center;justify-content:center;gap:6px;margin-bottom:5px}
 #bell-hud .bh-c{width:16px;height:16px;transform:rotate(45deg);border:1px solid rgba(255,208,96,.6);background:rgba(30,20,8,.6)}
 #bell-hud .bh-c.on{background:#ffd060;box-shadow:0 0 8px #ffb020}
@@ -100,6 +101,8 @@ function hudFrame(src: BellSource | null) {
   const c = src.clock, t = c.t, W = hud.track.clientWidth || 440, J = 0.16;
   const winPx = (fight.windowMs / 1000) / HORIZON * W * (1 - J);
   (hud.track.children[0] as HTMLDivElement).style.width = `${Math.max(4, winPx)}px`;
+  // 11-25 只判定出招拍（?off=bellcueonly 关）：判定拍 = 钟铃（首领出招对齐的那一拍）；空拍弱化成小点
+  const cueOnly = bellOn('cueonly');
   const beats = c.beats(t - 0.25, t + HORIZON);
   hud.marks.forEach((m, i) => {
     const b = beats[i];
@@ -107,7 +110,8 @@ function hudFrame(src: BellSource | null) {
     const x = J + (b.time - t) / HORIZON * (1 - J);
     m.style.display = x < -0.02 || x > 1.02 ? 'none' : 'block';
     m.style.left = `${(x * 100).toFixed(2)}%`;
-    m.className = `bh-m${b.accent ? ' ac' : ''}${Math.abs(b.time - t) * 1000 <= fight!.windowMs / 2 ? ' hit' : ''}`;
+    const cue = !cueOnly || c.isCue(b.time);
+    m.className = !cue ? 'bh-m dim' : `bh-m${b.accent || cueOnly ? ' ac' : ''}${Math.abs(b.time - t) * 1000 <= fight!.windowMs / 2 ? ' hit' : ''}`;
   });
   hud.cells.forEach((cell, i) => cell.classList.toggle('on', i < fight!.echo));
   hud.root.classList.toggle('full', fight.burstReady);
@@ -132,17 +136,27 @@ function ringFrame(src: BellSource | null) {
     outer.renderOrder = inner.renderOrder = 5;
     CX.scene.add(outer, inner); ring = { outer, inner };
   }
-  const c = src.clock, t = c.t, nb = c.nextBeat(t), p = c.period;
-  const k = Math.min(1, Math.max(0, (nb - t) / p));
-  const near = Math.min(Math.abs(c.prevBeat(t) - t), nb - t) * 1000 <= (fight?.windowMs ?? 200) / 2;
+  const c = src.clock, t = c.t, p = c.period, half = (fight?.windowMs ?? 300) / 2000;
+  let k: number, near: boolean, idle = false;
+  if (bellOn('cueonly')) {
+    // 11-25 只判定出招拍：金环只为判定拍收缩（拍前 1 拍开始，到拍点收到最小）；没有临近的判定拍 = 外环隐藏、内环淡显
+    const nc = c.nextCue(t - half), lead = p;
+    near = !!nc && Math.abs(nc.time - t) <= half;
+    if (nc && nc.time - t <= lead) k = Math.min(1, Math.max(0, (nc.time - t) / lead));
+    else { k = 1; idle = !near; }
+  } else {
+    const nb = c.nextBeat(t);
+    k = Math.min(1, Math.max(0, (nb - t) / p));
+    near = Math.min(Math.abs(c.prevBeat(t) - t), nb - t) <= half;
+  }
   const R0 = 0.95, R1 = 3.0;
   const pp = CX.player.pos;
-  ring.outer.visible = ring.inner.visible = true;
+  ring.inner.visible = true; ring.outer.visible = !idle;
   ring.outer.position.set(pp.x, pp.y + 0.07, pp.z); ring.inner.position.set(pp.x, pp.y + 0.06, pp.z);
   ring.outer.scale.setScalar(R0 + (R1 - R0) * k); ring.inner.scale.setScalar(R0);
   const om = ring.outer.material as THREE.MeshBasicMaterial, im = ring.inner.material as THREE.MeshBasicMaterial;
   om.opacity = near ? 1 : 0.25 + 0.55 * (1 - k);
-  im.opacity = near ? 0.9 : 0.3;
+  im.opacity = near ? 0.9 : idle ? 0.12 : 0.3;
 }
 
 // ---------------------------------------------------------------- 演出
@@ -178,7 +192,10 @@ function bellGhost(p: { x: number; z: number }, y0: number) {
 function webDiff(): BellDifficulty { return (dgxRun()?.diff as BellDifficulty | undefined) ?? 'normal'; }
 
 const listener: BellListener = {
-  onBeat: (b: BeatTick, src) => { if (b.accent) bell(toneOf(src), 0.035, 1.4); else bell(toneOf(src), 0.012, 0.35, 2); },
+  onBeat: (b: BeatTick, src) => {
+    if (bellOn('cueonly')) { if (src.clock.isCue(b.time)) bell(toneOf(src), 0.04, 1.4); else bell(toneOf(src), 0.006, 0.25, 2); return; }   // 判定拍响钟、空拍轻点
+    if (b.accent) bell(toneOf(src), 0.035, 1.4); else bell(toneOf(src), 0.012, 0.35, 2);
+  },
   onPerfect: (r: JudgeResult, echo, src) => {
     const sub = bellOn('burst') ? `回响 ${echo}/${BELL_RULES.echoMax}` : (r.kind === 'dodge' ? '拍点翻滚' : '拍点重击');
     if (bellOn('hud')) showPerfect(sub);
@@ -293,7 +310,7 @@ export function skillFeelKnockback(s: ResolvedSkill, orig: number | undefined): 
 export function bellBurstKey(): boolean {
   if (!BELL.on || !fight || !CX.player?.alive) return false;
   if (!bellOn('burst')) return false;
-  if (!fight.burstReady) { CX.toast(`回响 ${fight.echo}/${BELL_RULES.echoMax}：在钟声拍点上翻滚或重击命中首领来积累`, '#d8c090'); return false; }
+  if (!fight.burstReady) { CX.toast(`回响 ${fight.echo}/${BELL_RULES.echoMax}：${bellOn('cueonly') ? '在首领出招的钟铃拍上（金环收到最小时）' : '在钟声拍点上'}翻滚或重击命中首领来积累`, '#d8c090'); return false; }
   return fight.burst(CX.player.getPos(), CX.enemies as unknown as Iterable<import('../core/Combat').CombatUnit>);
 }
 

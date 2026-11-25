@@ -16,15 +16,16 @@
 //   skillfeel  只关外部技能手感 JSON 读取层（core/SkillFeel.ts）
 //   bellheavy  只关「完美重击本身伤害加成」（11-25 数值：+15%，BELL_RULES.perfectHeavyDmg；处决窗口 +30% 不受影响）
 //   bellwide   只关「放宽窗口」（11-25 第三轮：普通 300ms / 高难 200ms）→ 回到原 200 / 150ms
+//   bellcueonly 只关「只判定出招拍」（11-25 第三轮：只有首领出招对齐的拍点——红圈落地 / 读条完成 / 立即生效的机制——算判定拍，空拍不判定）→ 每一拍都判定
 import type { CombatUnit, Pos } from './Combat';
 
 // ---------------------------------------------------------------- 开关
-export interface BellFlags { on: boolean; quant: boolean; judge: boolean; burst: boolean; feel: boolean; hud: boolean; ring: boolean; sfx: boolean; fx: boolean; skillfeel: boolean; heavy: boolean; wide: boolean }
+export interface BellFlags { on: boolean; quant: boolean; judge: boolean; burst: boolean; feel: boolean; hud: boolean; ring: boolean; sfx: boolean; fx: boolean; skillfeel: boolean; heavy: boolean; wide: boolean; cueonly: boolean }
 export const BELL_SUBFLAGS: Record<Exclude<keyof BellFlags, 'on' | 'judge'>, string> = {
-  quant: 'bellquant', burst: 'bellburst', feel: 'bellfeel', hud: 'bellhud', ring: 'bellring', sfx: 'bellsfx', fx: 'bellfx', skillfeel: 'skillfeel', heavy: 'bellheavy', wide: 'bellwide',
+  quant: 'bellquant', burst: 'bellburst', feel: 'bellfeel', hud: 'bellhud', ring: 'bellring', sfx: 'bellsfx', fx: 'bellfx', skillfeel: 'skillfeel', heavy: 'bellheavy', wide: 'bellwide', cueonly: 'bellcueonly',
 };
 /** 全局开关（默认全开；命令行模拟 / 表现层按需改） */
-export const BELL: BellFlags = { on: true, quant: true, judge: true, burst: true, feel: true, hud: true, ring: true, sfx: true, fx: true, skillfeel: true, heavy: true, wide: true };
+export const BELL: BellFlags = { on: true, quant: true, judge: true, burst: true, feel: true, hud: true, ring: true, sfx: true, fx: true, skillfeel: true, heavy: true, wide: true, cueonly: true };
 /** 按 ?off= 列表设开关：含 bellbeat → 全关；其余按子开关名逐项关 */
 export function bellFlagsFromOff(off: string | string[]) {
   const list = (Array.isArray(off) ? off : off.split(',')).map(s => s.trim().toLowerCase()).filter(Boolean);
@@ -87,7 +88,35 @@ export class BeatClock {
   phase = 0;
   private anchor = 0;        // 当前段第 0 小节起点
   private beatNo = 0;        // 已走过的拍数（HUD 用）
+  /**
+   * 11-25 判定拍（?off=bellcueonly 关 = 每拍都判定）：首领出招对齐的拍点（红圈落地 / 读条完成 / 召唤、毒池这类立即生效的机制）。
+   * 首领起手时登记（BossBrain.tryAbility / raid.ts bellSnap），读条被打断就撤掉；at = 登记时刻（表现层用来判断这一拍提前多久可见）
+   */
+  private cueList: { time: number; at: number }[] = [];
   constructor(public readonly table: BellBeatTable) {}
+  /** 登记一个判定拍：time 离最近拍点 ≤ 35ms（立即生效的招式在过拍那一帧出）就记成那一拍；对不上拍的出招不算判定拍。返回登记的拍点时刻 */
+  addCue(time: number): number | null {
+    const n = this.nearest(time);
+    if (Math.abs(n.delta) > 0.035) return null;
+    const tm = n.time;
+    if (!this.cueList.some(c => Math.abs(c.time - tm) < 1e-3)) { this.cueList.push({ time: tm, at: this.t }); this.cueList.sort((a, b) => a.time - b.time); }
+    // 只留最近 6 秒以前的（判定看前后一拍，HUD 看过去 0.25 秒）
+    while (this.cueList.length && this.cueList[0].time < this.t - 6) this.cueList.shift();
+    return tm;
+  }
+  /** 撤掉判定拍（读条被打断：这一下不会落地） */
+  removeCue(time: number | null | undefined) { if (time == null) return; const i = this.cueList.findIndex(c => Math.abs(c.time - time) < 1e-3); if (i >= 0) this.cueList.splice(i, 1); }
+  /** [from, to] 内的判定拍 */
+  cues(from: number, to: number): { time: number; at: number }[] { return this.cueList.filter(c => c.time >= from - 1e-9 && c.time <= to + 1e-9); }
+  isCue(time: number) { return this.cueList.some(c => Math.abs(c.time - time) < 1e-3); }
+  /** 离 at 最近的判定拍（没有 = null） */
+  nearestCue(at: number): { time: number; delta: number } | null {
+    let best: { time: number; delta: number } | null = null;
+    for (const c of this.cueList) { const d = at - c.time; if (!best || Math.abs(d) < Math.abs(best.delta)) best = { time: c.time, delta: d }; }
+    return best;
+  }
+  /** at 之后（含）第一个判定拍 */
+  nextCue(after: number): { time: number; at: number } | null { return this.cueList.find(c => c.time >= after - 1e-9) ?? null; }
   get seg(): BeatSegment { const p = this.table.phases; return p[Math.min(this.phase, p.length - 1)] ?? { bpm: 80 }; }
   get period() { return 60 / Math.max(20, this.seg.bpm); }
   get bpm() { return this.seg.bpm; }
@@ -100,7 +129,7 @@ export class BeatClock {
     const nb = this.nextBeat(this.t + 1e-4);
     this.phase = i; this.anchor = nb;
   }
-  reset() { this.t = 0; this.phase = 0; this.anchor = 0; this.beatNo = 0; }
+  reset() { this.t = 0; this.phase = 0; this.anchor = 0; this.beatNo = 0; this.cueList.length = 0; }
 
   /** [from, to] 内的拍点（含重拍标记） */
   beats(from: number, to: number): BeatTick[] {
@@ -170,9 +199,20 @@ export const newQuantStat = (): QuantStat => ({ n: 0, maxStretchErr: 0, maxWaitR
 
 // ---------------------------------------------------------------- 判定
 export type PerfectKind = 'dodge' | 'heavy';
-export interface JudgeResult { perfect: boolean; deltaMs: number; beatTime: number; windowMs: number; kind: PerfectKind; dup?: boolean }
+/** empty = 按在空拍上（只判定出招拍时：前后一拍内没有首领出招），不算判定、不计完美率 */
+export interface JudgeResult { perfect: boolean; deltaMs: number; beatTime: number; windowMs: number; kind: PerfectKind; dup?: boolean; empty?: boolean }
 export const windowFor = (d: BellDifficulty | undefined) => { const T = bellOn('wide') ? BELL_WINDOW_MS : BELL_WINDOW_MS_NARROW; return T[d ?? 'normal'] ?? T.normal; };
 export function judgeAt(clock: BeatClock, at: number, windowMs: number, kind: PerfectKind): JudgeResult {
+  if (bellOn('cueonly')) {
+    // 只判定出招拍：离最近的判定拍；前后半拍（且至少半个窗口）内没有判定拍 = 空拍（不判定），deltaMs 给离最近普通拍的误差供显示
+    const c = clock.nearestCue(at);
+    if (c && Math.abs(c.delta) <= Math.max(clock.period / 2, windowMs / 2000)) {
+      const deltaMs = c.delta * 1000;
+      return { perfect: Math.abs(deltaMs) <= windowMs / 2 + 1e-6, deltaMs, beatTime: c.time, windowMs, kind };
+    }
+    const n = clock.nearest(at);
+    return { perfect: false, deltaMs: n.delta * 1000, beatTime: n.time, windowMs, kind, empty: true };
+  }
   const n = clock.nearest(at);
   const deltaMs = n.delta * 1000;
   return { perfect: Math.abs(deltaMs) <= windowMs / 2 + 1e-6, deltaMs, beatTime: n.time, windowMs, kind };
@@ -228,8 +268,8 @@ export interface BellListener {
   onExecStart?(unit: CombatUnit, sec: number): void;
   onExecEnd?(unit: CombatUnit): void;
 }
-export interface BellStats { judged: number; perfect: number; perfectDodge: number; perfectHeavy: number; judgedDodge: number; judgedHeavy: number; echoGained: number; echoFull: number; bursts: number; execSec: number }
-export const newBellStats = (): BellStats => ({ judged: 0, perfect: 0, perfectDodge: 0, perfectHeavy: 0, judgedDodge: 0, judgedHeavy: 0, echoGained: 0, echoFull: 0, bursts: 0, execSec: 0 });
+export interface BellStats { empty: number; judged: number; perfect: number; perfectDodge: number; perfectHeavy: number; judgedDodge: number; judgedHeavy: number; echoGained: number; echoFull: number; bursts: number; execSec: number }
+export const newBellStats = (): BellStats => ({ empty: 0, judged: 0, perfect: 0, perfectDodge: 0, perfectHeavy: 0, judgedDodge: 0, judgedHeavy: 0, echoGained: 0, echoFull: 0, bursts: 0, execSec: 0 });
 
 export class BellBeatFight {
   echo = 0;
@@ -255,6 +295,7 @@ export class BellBeatFight {
   judge(kind: PerfectKind, windowMs?: number): JudgeResult | null {
     if (!bellOn('judge')) return null;
     const r = judgeAt(this.clock, this.clock.t, windowMs ?? this.windowMs, kind);
+    if (r.empty) { this.stats.empty++; return r; }   // 空拍：不判定（不计完美率，也不算落拍）
     this.stats.judged++; if (kind === 'dodge') this.stats.judgedDodge++; else this.stats.judgedHeavy++;
     if (!r.perfect) { this.listener.onMiss?.(r, this.src); return r; }   // 落拍不惩罚
     if (Math.abs(r.beatTime - this.lastPerfectBeat) < 1e-4 && this.lastBeatKey === kind) { r.dup = true; return r; }

@@ -71,7 +71,7 @@ export class BossBrain {
   phaseIndex = 0;
   private cds = new Map<string, number>();
   private gcd = 3;                                // 开场 3 秒后才放第一个机制
-  private casting: { ab: BossAbility & { kind: 'cast' }; elapsed: number; dur: number } | null = null;
+  private casting: { ab: BossAbility & { kind: 'cast' }; elapsed: number; dur: number; cue?: number | null } | null = null;
   private lockout = 0;                            // 被打断后的硬直
   private telegraphs: Telegraph[] = [];
   private zones: PoisonZone[] = [];
@@ -111,6 +111,7 @@ export class BossBrain {
   interrupt(): boolean {
     if (!this.casting) return false;
     const ab = this.casting.ab;
+    this.beat?.removeCue(this.casting.cue);   // 11-25 读条被打断：这一拍不再是判定拍
     this.casting = null;
     this.lockout = ab.lockout ?? 2;
     this.cds.set(ab.id, ab.cooldown);
@@ -192,7 +193,7 @@ export class BossBrain {
       if (!ready.length) return;
       ab = ready[Math.floor(this.rng() * ready.length)];
     }
-    let lead: number | undefined;
+    let lead: number | undefined, cue: number | null = null;
     if (this.beat && BELL.quant) {
       // 出招对齐拍点：红圈落地 / 读条完成那一刻落在拍上（前摇伸缩 ±15%）；本帧对不上就等，最多等该招冷却的 15%
       const base = ab.kind === 'groundSlam' ? ab.telegraph : ab.kind === 'cast' ? ab.castTime : 0;
@@ -201,11 +202,12 @@ export class BossBrain {
       if (!plan && w + dt <= maxWaitFor(ab.cooldown)) { this.pendingAb = { ab, waited: w + dt }; return; }
       const q = this.quant; q.n++;
       q.maxWaitRatio = Math.max(q.maxWaitRatio, ab.cooldown > 0 ? w / ab.cooldown : 0);
-      if (plan) { lead = base > 0 ? plan.lead : undefined; q.maxStretchErr = Math.max(q.maxStretchErr, Math.abs(plan.stretch - 1)); q.maxImpactErrMs = Math.max(q.maxImpactErrMs, Math.abs(this.beat.nearest(this.beat.t + plan.lead).delta) * 1000); }
+      if (plan) { lead = base > 0 ? plan.lead : undefined; cue = this.beat.addCue(plan.impact); /* 11-25 判定拍：出招对齐的那一拍 */ q.maxStretchErr = Math.max(q.maxStretchErr, Math.abs(plan.stretch - 1)); q.maxImpactErrMs = Math.max(q.maxImpactErrMs, Math.abs(this.beat.nearest(this.beat.t + plan.lead).delta) * 1000); }
       else q.unaligned++;
     }
     this.pendingAb = null;
     this.use(ab, player, lead);
+    if (this.casting && this.casting.ab === ab) this.casting.cue = cue;
     this.gcd = this.def.globalCooldown;
   }
 

@@ -588,7 +588,7 @@ export function raidClamp(p: THREE.Vector3, prev?: Pos) {
 
 // ---------------------------------------------------------------- 预警与熔岩区
 function tele(pos: Pos, r: number, t: number, pct: number, name: string, o: Partial<Hazard> = {}) {
-  t = (run?.boss as RaidBoss | null | undefined)?.bellSnap(t) ?? t;   // 11-25 钟鸣节拍：红圈落地吸到首领拍点（±15%）
+  t = (run?.boss as RaidBoss | null | undefined)?.bellSnap(t, true) ?? t;   // 11-25 钟鸣节拍：红圈落地吸到首领拍点（±15%），吸上了就登记为判定拍
   const id = hzSeq++;
   const mat = G.telegraphMaterial();
   if (o.safe) mat.uniforms.color.value.setRGB(1, 0.05, 0.02);
@@ -737,7 +737,7 @@ function updateMobs(dt: number) {
 }
 
 // ---------------------------------------------------------------- 首领
-interface CastState { name: string; t: number; dur: number; shield?: number; shieldMax?: number; onDone: () => void; onBreak?: () => void }
+interface CastState { name: string; t: number; dur: number; shield?: number; shieldMax?: number; onDone: () => void; onBreak?: () => void; bellCue?: number | null }
 abstract class RaidBoss {
   /** v0.9.6c 首领条阶段刻度（血量比例；空 = 不按血量转阶段） */
   ticks: number[] = [0.5];
@@ -749,12 +749,16 @@ abstract class RaidBoss {
   bell: BeatClock | null = null; bellExec = 0; bellQuant = newQuantStat();
   constructor(public def: RaidBossDef, public room: number) {}
   /** 把一段延迟（冷却到期 / 读条 / 红圈落地）吸到 ±15% 内最近的拍点；没开 / 没开打 / 对不上就原样返回 */
-  bellSnap(delay: number): number {
+  bellSnap(delay: number, cue = false): number {
+    this.bellLastCue = null;
     if (!this.bell || !this.engaged || !BELL.quant || delay <= 0) return delay;
     const v = snapDelay(this.bell, this.bell.t, delay);
     const q = this.bellQuant; q.n++; q.maxStretchErr = Math.max(q.maxStretchErr, Math.abs(v / delay - 1)); if (v === delay) q.unaligned++;
+    // 11-25 判定拍：红圈落地 / 读条完成吸到拍点的那一拍（冷却到期 ready() 不登记：真正落地的是随后的红圈 / 读条）
+    this.bellLastCue = cue ? this.bell.addCue(this.bell.t + v) : null;
     return v;
   }
+  bellLastCue: number | null = null;
   bellStart() {
     if (!BELL.on) return;
     bellDisengage(this.bell);   // 团灭重开：换一只新钟
@@ -762,7 +766,7 @@ abstract class RaidBoss {
     this.bell.setPhase(this.phase); this.bell.t = 0;
     const diff: BellDifficulty = run?.hell ? 'hell' : run?.aby ? (run.aby.plan.floor > 10 ? 'heroic' : 'normal') : (dgxRun()?.diff ?? 'normal');
     bellEngage({ key: this.def.id, clock: this.bell, unit: this.unit, diff, quant: this.bellQuant,
-      onExec: sec => { this.bellExec = Math.max(this.bellExec, sec); this.stun = Math.max(this.stun, sec); if (this.cast) { const c = this.cast; this.cast = null; this.endCastFx(true); c.onBreak?.(); } } });
+      onExec: sec => { this.bellExec = Math.max(this.bellExec, sec); this.stun = Math.max(this.stun, sec); if (this.cast) { const c = this.cast; this.cast = null; this.bell?.removeCue(c.bellCue); this.endCastFx(true); c.onBreak?.(); } } });
   }
   get units(): Enemy[] { return [this.unit, ...this.extra]; }
   get alive() { return this.units.some(u => u.alive); }
@@ -808,7 +812,7 @@ abstract class RaidBoss {
     if (this.cast?.shield !== undefined && this.cast.shield > 0 && e === this.unit) {
       const used = Math.min(this.cast.shield, amt); this.cast.shield -= used; amt -= used;
       if (used > 0) this.bubble?.flash();
-      if (this.cast.shield <= 0) { const c = this.cast; this.cast = null; this.endCastFx(true); c.onBreak?.(); }
+      if (this.cast.shield <= 0) { const c = this.cast; this.cast = null; this.bell?.removeCue(c.bellCue); this.endCastFx(true); c.onBreak?.(); }
     }
     return amt;
   }
@@ -821,7 +825,8 @@ abstract class RaidBoss {
   }
   say(text: string, sec = 3) { CX.yell(`${this.def.name.split(' ').pop()}：${text}`, '#ff6a40', sec); }
   startCast(c: Omit<CastState, 't'>) {
-    c = { ...c, dur: this.bellSnap(c.dur) };   // 11-25 读条完成落在拍点（±15%）
+    c = { ...c, dur: this.bellSnap(c.dur, true) };   // 11-25 读条完成落在拍点（±15%），吸上了登记为判定拍（被打断时撤掉）
+    c.bellCue = this.bellLastCue;
     this.cast = { ...c, t: 0 }; CX.$('cb-name').textContent = c.name; CX.audio.bossCast(); this.unit.rig.anim?.play('castLong', 0.8);
     // v0.9.1f：读条聚能法阵；带护盾的读条罩上能量泡
     this.endCastFx(false);
