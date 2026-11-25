@@ -180,7 +180,7 @@ import { bindRegional, regionalUpdate, regionalOnZone, repSave, repLoad, repOnQu
 import { bindExplore, exBuild, exShow, exUpdate, exSave, exLoad, exNoteCast, sprintMul, exDebug, exState, exClock, exInteract } from './explore';
 import { wbSoulCheck } from './worldboss';
 import { bindPackBoss, packBossHud } from './packboss';
-import { bindBellBeat, bellTick, bellOnDodge, bellBurstKey } from './bellbeat';   // 11-25 钟鸣节拍战（?off=bellbeat 全关）
+import { bindBellBeat, bellTick, bellOnDodge, bellBurstKey, bellBlurFrame } from './bellbeat';   // 11-25 钟鸣节拍战（?off=bellbeat 全关）
 import { bindPackDungeon, packDungeonUpdate, packDungeonHere, enterPackDungeon, packDungeonEntry, packDungeonEnd, packDungeonState, packDungeonUnits, packDungeons } from './packdungeon';   // v1.2.16 内容包小副本
 import { bindPackRt, packEvent } from './packrt';   // v1.1.1 内容包战斗运行时
 import { bindExtKey, extKeyUpdate, extKeyUse } from './extkey';   // v1.1.1 扩展按键（第 7 键）
@@ -468,6 +468,7 @@ export interface Settings {
   tipDetail: boolean;
   map3d?: 'auto' | 'on' | 'off';         // v0.9.6f 3D 副本地图（自动 = 低画质 / 低配机器回退 2D）
   charModel?: 'auto' | 'new' | 'classic';   // v1.2.0-m1 角色模型：自动（m1b 起 = 经典，服装素材换好前）/ 写实 / 经典
+  bellCam?: boolean;                    // 11-25 战斗特写（钟鸣节拍战：完美翻滚子弹时间 + 钟鸣爆发镜头特写）；关 = 等同 ?off=bellslow,bellcam
   hudFx?: boolean;                      // v0.9.6c HUD 粒子（技能就绪火星、首领余烬、液面波纹）                   // v0.6.7：装备说明 详细 / 简洁（Alt 或说明里的按钮切换）
 }
 const SETTINGS_KEY = 'darkrock_settings';
@@ -484,7 +485,7 @@ function loadSettings(): Settings {
   if (!(['all', 'compact', 'off'] as unknown[]).includes(s.dmgText)) s.dmgText = 'all';
   s.master = num(s.master, 0, 1, 1); s.music = num(s.music, 0, 1, 0.55); s.sfx = num(s.sfx, 0, 1, 0.8); s.amb = num(s.amb, 0, 1, 0.7); s.voice = num(s.voice, 0, 1, 0.9);
   s.camSens = num(s.camSens, 0.3, 2.5, 1); s.shakeAmt = num(s.shakeAmt, 0, 1.5, 1); s.joySize = num(s.joySize, 0.7, 1.4, 1);
-  s.shake = s.shake !== false; s.lefty = !!s.lefty; s.autoLoot = s.autoLoot !== false; s.muted = !!s.muted; s.tipDetail = s.tipDetail !== false; s.hudFx = s.hudFx !== false; if (!['auto', 'on', 'off'].includes(s.map3d as string)) s.map3d = 'auto';
+  s.shake = s.shake !== false; s.lefty = !!s.lefty; s.autoLoot = s.autoLoot !== false; s.muted = !!s.muted; s.tipDetail = s.tipDetail !== false; s.hudFx = s.hudFx !== false; s.bellCam = s.bellCam !== false; if (!['auto', 'on', 'off'].includes(s.map3d as string)) s.map3d = 'auto';
   return s;
 }
 const settings: Settings = loadSettings();
@@ -2132,6 +2133,8 @@ function step(nowMs: number, forced: boolean) {
   const rawDt = realDt * (rec.on ? rec.timeScale : 1);   // v1.2.38c 时间缩放
   // 顿帧：命中/暴击/重击时游戏慢放一瞬间（40~90 毫秒），击杀 Boss 更长（core/HitFeel.ts）
   const dt = rawDt * feel.update(rawDt, HITSTOP_REAL ? Math.max(rawDt, recDt) : rawDt);   // 11-19 C21 hitstopreal（?off=hitstopreal 回旧）
+  // 11-25 钟鸣战斗特写：子弹时间只慢玩家 / 特效 / 镜头；首领、红圈、敌方弹道、节拍时钟按「只含顿帧」的倍率走（拍点不漂移）。没有子弹时间时 bdt === dt
+  const bdt = rawDt * feel.beatScale;
   if (started && player) {
     T += dt;
     if (rec.free) player.rig.anim?.update(dt); else updatePlayer(dt);   // v1.2.38c 自由相机时角色不吃输入
@@ -2157,7 +2160,7 @@ function step(nowMs: number, forced: boolean) {
     setfxUpdate(dt); lgfxUpdate(dt); trigfxUpdate(dt); classExtUpdate(dt);
     updateResHud(dt);   // v0.7.5
     // v0.7.0 终刻（时停）：敌人、首领脚本、红圈、弹幕全部静止
-    const edt = chronoFrozen() || rec.freezeAI ? 0 : dt;
+    const edt = chronoFrozen() || rec.freezeAI ? 0 : bdt;   // 11-25 原为 dt（无子弹时间时相等）
     updateEnemies(edt);
     updateRaid(edt);
     bellTick(edt);   // 11-25 钟鸣节拍战（没有在打的首领 = 直接返回）
@@ -2225,6 +2228,7 @@ function step(nowMs: number, forced: boolean) {
   qlSplashTick(renderer, scene, camera, dt);   // 11-19 qlsplash：r8 水花 v2 + 落水涟漪（玩家在原野河 / 腐沼水里涉水才发射；?off=qlsplash）
   { if (!motesMade) { motesMade = true; makeMotes(scene, G.curQuality); } updateMotes(performance.now() / 1000, camera, sun, dayNightOn() && G.curQuality !== 'low', renderer.domElement.height); }   // 11-16 阳光浮尘（秋林逆光）
   if (selectBlank()) { renderer.setRenderTarget(null); const c0 = renderer.getClearColor(new THREE.Color()), a0 = renderer.getClearAlpha(); renderer.setClearColor(0x020708, 1); renderer.clear(); renderer.setClearColor(c0, a0); return; }   // 11-18 旧选人画面删除：详情页之前不画场景
+  bellBlurFrame();   // 11-25 钟鸣战斗特写 A：径向模糊强度跟子弹时间曲线（?off=bellslow / 设置「战斗特写」关 = 0）
   pipeline.render();
   photoAfterRender();
   if (PERF_ON) perfHud(rawDt);

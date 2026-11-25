@@ -128,6 +128,7 @@ export function renderSettings() {
     <div class="setrow"><span>镜头灵敏度</span>${slider('cam-sens', CX.settings.camSens * 100, 30, 250, `${CX.settings.camSens.toFixed(1)}×`)}</div>
     <div class="setrow"><span>镜头震动</span>${seg('shake', [[false, '关'], [true, '开']], CX.settings.shake)}</div>
     <div class="setrow ${CX.settings.shake ? '' : 'dim'}"><span>震动强度</span>${slider('shake-amt', CX.settings.shakeAmt * 100, 0, 150, `${Math.round(CX.settings.shakeAmt * 100)}%`)}</div>
+    <div class="setrow" title="钟鸣节拍战：完美翻滚子弹时间 + 钟鸣爆发镜头特写（关 = 等同网址 ?off=bellslow,bellcam）"><span>战斗特写</span>${seg('bellCam', [[false, '关'], [true, '开']], CX.settings.bellCam !== false)}</div>
     <div class="setrow"><span>伤害数字</span>${seg('dmgText', [['all', '全部'], ['compact', '精简'], ['off', '关闭']], CX.settings.dmgText)}</div>
     <div class="tipline">精简：不显示持续伤害跳字，普通伤害只显示当前目标；暴击、治疗、受到的伤害照常显示。</div>
     <div class="setrow"><span>自动拾取</span>${seg('autoLoot', [[false, '关'], [true, '开']], CX.settings.autoLoot)}</div>

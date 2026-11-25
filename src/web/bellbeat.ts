@@ -4,11 +4,13 @@
 // PERFECT 文字、完美金色冲击波 + 打击感放大、钟鸣爆发演出（金钟虚影 + 冲击波）、外部技能手感表接入。
 // 只用现有管线：GameAudio.extTone（合成钟声，非整数泛音）、bossfx.shockwave / pillar、vfx.fx / live、models.makeRing、three 程序几何；不加外部资源。
 // 开关：?off=bellbeat 全关（不建 DOM、不建网格、不判定，首领也不量化）；子开关 bellquant / bellburst / bellfeel / bellhud / bellring / bellsfx / bellfx / skillfeel / bellheavy / bellwide（窗口回到 200 / 150）/ bellcueonly（每拍都判定）/ bellcue2（金环前 1 拍收缩、首领不提前定拍）
+//   / bellslow（完美翻滚子弹时间 + 径向模糊）；设置「战斗特写」关 = 等同 bellslow（+ bellcam）
 import * as THREE from 'three';
 import type { Ctx, Enemy } from './main';
 import { BELL, BELL_RULES, BellBeatFight, BellListener, BellSource, BellTone, BeatTick, JudgeResult, bellActive, bellFlagsFromOff, bellOn, cueLeadBeats } from '../core/BellBeat';
 import { SKILL_FEEL } from '../core/SkillFeel';
-import { FEEL_TABLE } from '../core/HitFeel';
+import { FEEL_TABLE, slowCurve } from '../core/HitFeel';
+import { BELL_CAM, blurOf } from '../core/BellCam';
 import type { ResolvedSkill } from '../core/types';
 import type { BellDifficulty } from '../core/BellBeat';
 import { dgxRun } from './dungeonplus';
@@ -192,6 +194,28 @@ function bellGhost(p: { x: number; z: number }, y0: number) {
   });
 }
 
+// ---------------------------------------------------------------- 11-25 战斗特写（core/BellCam.ts；?off=bellslow / bellcam，设置「战斗特写」关 = 两个都关）
+/** 特写开关：URL 子开关 + 设置面板「战斗特写」 */
+const camFeature = (k: 'slow') => bellOn(k) && CX?.settings?.bellCam !== false;
+/** A：完美翻滚子弹时间（只慢玩家 / 特效 / 镜头；首领与节拍时钟走 feel.beatScale，见 main.ts bdt） */
+function bulletTime() {
+  if (!camFeature('slow')) return;
+  const C = BELL_CAM;
+  CX.feel.slowMo(C.slowHold, C.slowScale, C.slowIn, C.slowOut, 'dodge');
+}
+const _proj = new THREE.Vector3();
+/** 每帧渲染前：径向模糊强度跟子弹时间曲线走，中心 = 玩家胸口的屏幕位置（没开 / 开关关 = 0，管线不做任何额外渲染） */
+export function bellBlurFrame() {
+  if (!CX?.pipeline) return;
+  const seg = CX.feel.slow;
+  const k = BELL.on && seg ? blurOf(seg, slowCurve) : 0;
+  if (k <= 0) { if (blurWas) { CX.pipeline.setRadialBlur(0); blurWas = false; } return; }
+  let cx = 0.5, cy = 0.5;
+  if (CX.player) { _proj.set(CX.player.pos.x, CX.player.pos.y + 1.1, CX.player.pos.z).project(CX.camera); if (_proj.z < 1) { cx = Math.min(0.85, Math.max(0.15, _proj.x * 0.5 + 0.5)); cy = Math.min(0.85, Math.max(0.15, _proj.y * 0.5 + 0.5)); } }
+  CX.pipeline.setRadialBlur(k, cx, cy); blurWas = true;
+}
+let blurWas = false;
+
 // ---------------------------------------------------------------- 难度（脚本首领登记时自带；BossBrain 首领按当前副本补）
 function webDiff(): BellDifficulty { return (dgxRun()?.diff as BellDifficulty | undefined) ?? 'normal'; }
 
@@ -204,6 +228,7 @@ const listener: BellListener = {
     const sub = bellOn('burst') ? `回响 ${echo}/${BELL_RULES.echoMax}` : (r.kind === 'dodge' ? '拍点翻滚' : '拍点重击');
     if (bellOn('hud')) showPerfect(sub);
     bell(toneOf(src), 0.12, 1.6, 1.5);
+    if (r.kind === 'dodge') bulletTime();   // 11-25 战斗特写 A（?off=bellslow）
     const pp = r.kind === 'heavy' ? src.unit.getPos() : CX.player.getPos();
     goldBurstAt(pp, r.kind === 'heavy' ? 4.5 : 3.2);
     if (bellOn('feel')) {

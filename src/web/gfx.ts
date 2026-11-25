@@ -17,6 +17,7 @@ import { CINE } from './cine';
 import { VolLightPass } from './vol_light';
 import { QlRaysPass } from './ql_rays';
 import { QL_DEMO } from './map_look';
+import { RadialBlurPass, RadialBlurDirect } from './radialblur';   // 11-25 钟鸣战斗特写 A（?off=bellslow）
 // C19 launch.log stat 行带镜头防穿透耗时：cam=每帧毫秒/候选数/候选三角/黑名单数（第三人称卡顿排查）
 const camDiag = () => { const c = (globalThis as unknown as { __camCollide?: { ms: number; cands: number; tris: number; heavy: number } }).__camCollide; return c ? ` cam=${c.ms.toFixed(2)}ms/${c.cands}/${(c.tris / 1e3).toFixed(0)}k/${c.heavy}` : ''; };   // 11-17g 秋林射线（?off=qlrays）
 
@@ -286,6 +287,8 @@ export class Pipeline {
   private vol: VolLightPass | null = null;
   private nanFix: ShaderPass | null = null;
   private grade = new GradePass();
+  /** 11-25 钟鸣战斗特写 A：径向模糊（强度 0 = 不参与渲染，画面与原来一致） */
+  private radial = new RadialBlurPass(); private radialDirect = new RadialBlurDirect();
   private smaa: SMAAPass;
   /** 桌面版超高档：GTAO 环境光遮蔽（多画一遍法线 + 深度，2060 1080p 预计 1–2 ms） */
   private gtao: GTAOPass | null = null;
@@ -340,6 +343,7 @@ export class Pipeline {
     if (DESKTOP && !/(?:[?&]off=[^&]*\bqlbloom\b)/.test(location.search)) { this.qlBloom = new QlBloomPass(); this.qlBloom.enabled = false; this.composer.addPass(this.qlBloom); }
     if (DESKTOP && dflag('rays') !== '0' && !CINE.on[20]) { this.rays = new GodRaysPass(camera, sun); this.composer.addPass(this.rays); }
     this.composer.addPass(this.grade);
+    this.composer.addPass(this.radial);   // 11-25 径向模糊（默认 enabled=false，composer 直接跳过）
     const op = new OutputPass(); this.composer.addPass(op);
     if ((DESKTOP && dflag('grain') !== '0') || WEB_GRADE) this.outU = patchOutput((op as unknown as { material: THREE.RawShaderMaterial }).material);
     if ((DESKTOP && dflag('pcss') !== '0') || (CINE.on[27] && !mobile)) installPCSS();   // 11-19 qlpcss：浏览器版（非手机）也装，Demo 户外区才用
@@ -492,7 +496,22 @@ export class Pipeline {
     if (this.quality === 'high' || this.quality === 'ultra' || (this.quality === 'medium' && CINE.on[4])) return this.composer.readBuffer;
     return null;
   }
+  /**
+   * 11-25 钟鸣战斗特写 A：径向模糊。strength 0 关；cx / cy = 屏幕 uv（0~1，左下为原点）。
+   * 走后期链的档位在 OutputPass 前做；低画质 / 中档直画屏幕时只在强度 > 0 的那几帧走一次离屏 + 全屏片（结束释放离屏目标）。
+   */
+  setRadialBlur(strength: number, cx = 0.5, cy = 0.5) {
+    const c = this.renderer.domElement, aspect = c.width / Math.max(1, c.height);
+    this.radial.set(strength, cx, cy, aspect);
+    const d = this.radialDirect, was = d.active;
+    d.strength = strength; d.cx = cx; d.cy = cy; d.aspect = aspect;
+    if (was && !d.active) d.release();
+  }
   private render0() {
+    if (this.radialDirect.active && !(this.quality === 'high' || this.quality === 'ultra' || (this.quality === 'medium' && CINE.on[4]))) {
+      this.radialDirect.render(this.renderer, () => { if (this.quality === 'medium' && OUTLINE_ON) this.outline.render(this.scene, this.camera); else this.renderer.render(this.scene, this.camera); });
+      return;
+    }
     if (this.quality === 'high' || this.quality === 'ultra' || (this.quality === 'medium' && CINE.on[4])) this.composer.render();   // 11-14 第 4 步：中档走轻量后期（描边 + 泛光 + 调色 + 输出；不开 AO / 体积光 / SMAA）
     else if (this.quality === 'medium' && OUTLINE_ON) this.outline.render(this.scene, this.camera);
     else this.renderer.render(this.scene, this.camera);

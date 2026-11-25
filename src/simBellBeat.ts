@@ -17,6 +17,8 @@ import { BOSS_ROTROOT, BOSS_ROTROOT_HP, ROTROOT_NIGHTMARE } from './data/dungeon
 import { applyNightmareMechanic } from './data/dungeon_plus';
 import { WORLD_BOSSES } from './data/world_bosses';
 import { RAID_BELL_BEATS, BELL_BEATS, bellTableForBoss } from './data/bell_beats';
+import { HitFeel } from './core/HitFeel';
+import { BELL_CAM } from './core/BellCam';
 
 declare const process: { argv: string[]; exitCode?: number };
 let fails = 0;
@@ -256,6 +258,31 @@ console.log('\n== 3. 判定 / 回响 / 爆发 ==');
   }
   BELL.burst = false; const fx2 = new BellBeatFight(fN.src); c.t = 9; fx2.judge('dodge'); check(fx2.echo === 0 && fx2.stats.perfect === 1, '?off=bellburst：仍判定完美，但不叠回响、不能爆发');
   BELL.burst = true;
+}
+
+// ---------------------------------------------------------------- 11-25 战斗特写 A：完美翻滚子弹时间 × 顿帧 × 判定时钟（core/HitFeel slowMo / beatScale）
+{
+  console.log('\n== 战斗特写：子弹时间与判定时钟 ==');
+  const C = BELL_CAM, f = new HitFeel();
+  f.emitRaw(0.06, 0, 0.08); f.slowMo(C.slowHold, C.slowScale, C.slowIn, C.slowOut, 'dodge');
+  const s1 = f.update(1 / 60);
+  check(s1 === 0.08 && f.beatScale === 0.08, `顿帧（×0.08）与子弹时间叠加取小：${s1}，节拍倍率 ${f.beatScale}（顿帧照常进节拍轴）`);
+  for (let i = 0; i < 6; i++) f.update(1 / 60);   // 顿帧 60ms 过去
+  const s2 = f.update(1 / 60);
+  check(Math.abs(s2 - C.slowScale) < 1e-9 && f.beatScale === 1, `顿帧结束后子弹时间仍在（×${s2.toFixed(2)}），节拍倍率回到 1（子弹时间不进节拍轴）`);
+  f.emitRaw(0.04, 0, 0.08); const s3 = f.update(1 / 60);
+  check(s3 === 0.08 && !!f.slow, '慢放中再来一次顿帧：取小，且不覆盖子弹时间');
+  for (let i = 0; i < 40; i++) f.update(1 / 60);
+  check(f.slow === null && f.update(1 / 60) === 1, `子弹时间约 ${(C.slowIn + C.slowHold + C.slowOut).toFixed(2)} 秒（真实时间）后结束，倍率回到 1`);
+  // 同一段 6 秒战斗（60 帧 / 秒，每 0.75 秒一次完美翻滚顿帧）：一份每次完美翻滚都开子弹时间，一份不开。节拍时钟按 rawDt × beatScale 走 → 两份逐帧一致
+  const tbl = BELL_BEATS['铸钟巨像'] ?? Object.values(BELL_BEATS)[0];
+  const run = (slow: boolean) => { const fe = new HitFeel(), c = new BeatClock(tbl); const ticks: string[] = []; let player = 0;
+    for (let k = 0; k < 360; k++) { if (k % 45 === 20) { fe.emitRaw(0.06, 0, 0.08); if (slow) fe.slowMo(C.slowHold, C.slowScale, C.slowIn, C.slowOut, 'dodge'); }
+      const sc = fe.update(1 / 60); player += sc / 60; for (const b of c.update(fe.beatScale / 60)) ticks.push(`${k}:${b.index}`); }
+    return { t: c.t, ticks: ticks.join(','), player }; };
+  const on = run(true), off = run(false);
+  check(on.t === off.t && on.ticks === off.ticks, `开子弹时间：节拍时钟逐帧一致（6 秒 ${off.ticks.split(',').length} 拍，同一帧过拍）——慢放期间拍点不漂移、窗口不变宽`);
+  check(off.player - on.player > 0.5, `玩家 / 特效时间确实被慢放（6 秒里少走 ${(off.player - on.player).toFixed(2)} 秒）`);
 }
 
 // ---------------------------------------------------------------- 输出 CSV（给表格用）
