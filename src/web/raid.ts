@@ -52,6 +52,8 @@ import { STORY_KILL, STORY_FINAL_QUEST, STORY_SCALE_FLOOR, STORY_BOSS_NAME } fro
 import { showEnding } from './ending';
 import { isoWeek, weekRange, weekSeed, weekMuts, WeeklySave, newWeeklySave, loadWeekly, addWeekRun, board as weekBoard, WEEK_REWARDS } from '../core/Weekly';   // v0.8.2
 import { ABYSS, MUTS, MutId, PathKind, PATHS } from '../data/abyss';
+import { BELL, BeatClock, BellDifficulty, bellEngage, bellDisengage, snapDelay, newQuantStat } from '../core/BellBeat';   // 11-25 钟鸣节拍战（?off=bellbeat 全关，?off=bellquant 只关出招对齐）
+import { bellTableForRaid } from '../data/bell_beats';
 import { abyssShowChoices, abyssHideChoices, abyssRender, openAbyss, abyssShowDarkPick, abyssDarkPending } from './abyss_ui';
 
 let CX!: Ctx;
@@ -586,6 +588,7 @@ export function raidClamp(p: THREE.Vector3, prev?: Pos) {
 
 // ---------------------------------------------------------------- 预警与熔岩区
 function tele(pos: Pos, r: number, t: number, pct: number, name: string, o: Partial<Hazard> = {}) {
+  t = (run?.boss as RaidBoss | null | undefined)?.bellSnap(t) ?? t;   // 11-25 钟鸣节拍：红圈落地吸到首领拍点（±15%）
   const id = hzSeq++;
   const mat = G.telegraphMaterial();
   if (o.safe) mat.uniforms.color.value.setRGB(1, 0.05, 0.02);
@@ -742,7 +745,25 @@ abstract class RaidBoss {
   engaged = false; t = 0; phase = 0; cds: Record<string, number> = {};
   dmgMul = 1; enrageT = 0; stun = 0; cast: CastState | null = null;
   extra: Enemy[] = [];             // 双子的第二个本体
+  /** 11-25 钟鸣节拍战：本首领钟声时钟（开战时建，?off=bellbeat 时为 null）；处决窗口剩余秒数（期间不出新机制） */
+  bell: BeatClock | null = null; bellExec = 0; bellQuant = newQuantStat();
   constructor(public def: RaidBossDef, public room: number) {}
+  /** 把一段延迟（冷却到期 / 读条 / 红圈落地）吸到 ±15% 内最近的拍点；没开 / 没开打 / 对不上就原样返回 */
+  bellSnap(delay: number): number {
+    if (!this.bell || !this.engaged || !BELL.quant || delay <= 0) return delay;
+    const v = snapDelay(this.bell, this.bell.t, delay);
+    const q = this.bellQuant; q.n++; q.maxStretchErr = Math.max(q.maxStretchErr, Math.abs(v / delay - 1)); if (v === delay) q.unaligned++;
+    return v;
+  }
+  bellStart() {
+    if (!BELL.on) return;
+    bellDisengage(this.bell);   // 团灭重开：换一只新钟
+    this.bell = new BeatClock(bellTableForRaid(this.def.id, this.def.name, this.def.interval, Math.max(this.def.phases.length, this.ticks.length + 1)));
+    this.bell.setPhase(this.phase); this.bell.t = 0;
+    const diff: BellDifficulty = run?.hell ? 'hell' : run?.aby ? (run.aby.plan.floor > 10 ? 'heroic' : 'normal') : (dgxRun()?.diff ?? 'normal');
+    bellEngage({ key: this.def.id, clock: this.bell, unit: this.unit, diff, quant: this.bellQuant,
+      onExec: sec => { this.bellExec = Math.max(this.bellExec, sec); this.stun = Math.max(this.stun, sec); if (this.cast) { const c = this.cast; this.cast = null; this.endCastFx(true); c.onBreak?.(); } } });
+  }
   get units(): Enemy[] { return [this.unit, ...this.extra]; }
   get alive() { return this.units.some(u => u.alive); }
   get center() { return arenaC(this.room); }
@@ -793,9 +814,14 @@ abstract class RaidBoss {
   }
   vulnerableWhenStunned = false;
   hpPct() { const us = this.units; return us.reduce((s, u) => s + Math.max(0, u.hp), 0) / us.reduce((s, u) => s + u.maxHp, 0); }
-  ready(id: string, cd: number, first = 0) { if (this.cds[id] === undefined) this.cds[id] = first; if (this.cds[id] > 0) return false; this.cds[id] = cd; return true; }
+  ready(id: string, cd: number, first = 0) {
+    if (this.cds[id] === undefined) this.cds[id] = this.bellSnap(first);
+    if (this.cds[id] > 0 || this.bellExec > 0) return false;   // 11-25 钟鸣处决窗口：不出新机制
+    this.cds[id] = this.bellSnap(cd); return true;
+  }
   say(text: string, sec = 3) { CX.yell(`${this.def.name.split(' ').pop()}：${text}`, '#ff6a40', sec); }
   startCast(c: Omit<CastState, 't'>) {
+    c = { ...c, dur: this.bellSnap(c.dur) };   // 11-25 读条完成落在拍点（±15%）
     this.cast = { ...c, t: 0 }; CX.$('cb-name').textContent = c.name; CX.audio.bossCast(); this.unit.rig.anim?.play('castLong', 0.8);
     // v0.9.1f：读条聚能法阵；带护盾的读条罩上能量泡
     this.endCastFx(false);
@@ -818,6 +844,8 @@ abstract class RaidBoss {
     if (this.cast) { this.cast.t += dt; if (this.cast.t >= this.cast.dur) { const c = this.cast; this.cast = null; this.endCastFx(false); c.onDone(); } }
     if (this.dmgMul > 1) for (const u of this.units) if (u.alive) BFX.enrageTick(u.pos, u.rig.scale);   // v0.9.1f 狂暴红焰
     this.t += dt;
+    if (this.bell && this.engaged) this.bell.update(dt);   // 11-25 钟声时钟（跟首领脚本同一时间轴）
+    if (this.bellExec > 0) this.bellExec -= dt;
     if (this.def.enrage && this.t > this.def.enrage && this.dmgMul < 3) { this.dmgMul = 3; this.say('时间到了，凡人！', 3); }
     this.script(dt);
     if (this.twist && this.engaged) this.twist.tick(this, dt);
@@ -826,10 +854,10 @@ abstract class RaidBoss {
   twist: Twist | null = null;
   baseMul() { return this.def.enrage && this.t > this.def.enrage ? 3 : 1; }
   abstract script(dt: number): void;
-  onEngage() { this.say(this.def.lines.intro, 4); CX.audio.roar(); for (const u of this.units) BFX.bossEntrance(u.pos, this.theme(), u.rig.scale); }
+  onEngage() { this.bellStart(); this.say(this.def.lines.intro, 4); CX.audio.roar(); for (const u of this.units) BFX.bossEntrance(u.pos, this.theme(), u.rig.scale); }
   onPhase(i: number) { const l = this.def.lines.phase?.[i - 1]; if (l) this.say(l, 3); CX.audio.roar(); CX.feel.kick(0.3); for (const u of this.units) if (u.alive) BFX.phaseBurst(u.pos, this.theme(), u.rig.scale); }
-  setPhase(i: number) { if (i <= this.phase) return; this.phase = i; CX.audio.phaseStinger?.(); this.onPhase(i); }
-  dispose() { this.endCastFx(false); this.twist?.dispose(); this.more.forEach(t => t.dispose()); for (const u of this.units) { const i = CX.enemies.indexOf(u); if (i >= 0) { u.dispose(); CX.enemies.splice(i, 1); } } }
+  setPhase(i: number) { if (i <= this.phase) return; this.phase = i; this.bell?.setPhase(i); CX.audio.phaseStinger?.(); this.onPhase(i); }
+  dispose() { bellDisengage(this.bell); this.bell = null; this.endCastFx(false); this.twist?.dispose(); this.more.forEach(t => t.dispose()); for (const u of this.units) { const i = CX.enemies.indexOf(u); if (i >= 0) { u.dispose(); CX.enemies.splice(i, 1); } } }
 }
 
 /** 1. 熔铸者 戈拉克：三连地裂；每掉 30% 血放 3 个熔渣爬向熔炉 */
