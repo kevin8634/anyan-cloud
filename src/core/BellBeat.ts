@@ -280,7 +280,9 @@ export class BellBeatFight {
   private lastBeatKey = '';
   constructor(public src: BellSource, public listener: BellListener = {}) {}
   get clock() { return this.src.clock; }
-  get windowMs() { return windowFor(this.src.diff); }
+  /** 窗口覆盖（毫秒总宽；训练场「完美窗口」滑条用，游戏里不设 = 按难度） */
+  windowOverride: number | null = null;
+  get windowMs() { return this.windowOverride ?? windowFor(this.src.diff); }
   get burstReady() { return bellOn('burst') && this.echo >= BELL_RULES.echoMax; }
 
   /** 每帧：越过的拍点交给表现层；处决窗口倒计时（时钟本身由首领推进） */

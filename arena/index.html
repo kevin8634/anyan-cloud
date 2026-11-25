@@ -52,7 +52,7 @@ body.drag::after{content:"松手读取技能手感 JSON";position:fixed;inset:0;
 </style></head><body>
 <canvas id="cv"></canvas>
 <div id="fts"></div>
-<div id="help"><b>WASD</b> 移动 · <b>空格</b> 翻滚 · <b>左键</b> 普攻 · <b>右键</b> 重击 · <b>V</b> 钟鸣爆发 · <b>R</b> 重开<br>拍点（金环收到最小 / 时间轴钟铃到金线）上翻滚或重击命中 = PERFECT</div>
+<div id="help"><b>WASD</b> 移动 · <b>空格</b> 翻滚 · <b>左键</b> 普攻 · <b>右键</b> 重击 · <b>V</b> 钟鸣爆发 · <b>R</b> 重开<br>首领出招的判定拍（金环提前 2 拍收缩、收到最小 / 时间轴钟铃到金线）上翻滚或重击命中 = PERFECT；小点是空拍，不判定</div>
 <div id="toast"></div>
 <div id="castbar"><div id="cast-name"></div><div class="bg"><div id="cast-fill"></div></div></div>
 <div id="cd"></div>
@@ -65,6 +65,7 @@ body.drag::after{content:"松手读取技能手感 JSON";position:fixed;inset:0;
   <div id="boss-info"></div>
   <h2>参数（实时生效）</h2>
   <div class="row"><label>难度 / 窗口</label><select id="diff"><option value="normal">普通 · 300ms（±150）</option><option value="heroic">英雄及以上 · 200ms（±100）</option></select></div>
+  <div class="row"><label>完美窗口</label><input type="range" id="win" min="100" max="400" step="10"><output id="win-v"></output></div>
   <div class="row"><label>BPM 倍率</label><input type="range" id="bpm" min="0.5" max="1.5" step="0.05"><output id="bpm-v"></output></div>
   <div class="row"><label>完美顿帧倍率</label><input type="range" id="stop" min="0" max="4" step="0.1"><output id="stop-v"></output></div>
   <div class="row"><label>完美震屏倍率</label><input type="range" id="shake" min="0" max="4" step="0.1"><output id="shake-v"></output></div>
@@ -80,7 +81,7 @@ body.drag::after{content:"松手读取技能手感 JSON";position:fixed;inset:0;
   <div id="feel-report" class="sub">未读取：左键 = 英勇打击 slash，右键 = 雷霆一击 thunderclap，手感全部为游戏现有值</div>
   <div id="feel-map"></div>
   <div id="feel-view"></div>
-  <div class="note">训练场说明：玩家不死、伤害按「理想打法约 60 秒击杀」缩放；重击冷却默认 2 秒（实战雷霆一击 10 秒）；不刷小怪；资料片 / 脚本首领只用它们的节拍表，机制是训练场通用 4 招。URL：?boss=&amp;diff=normal|heroic&amp;bpm=1.2&amp;off=（同游戏开关）</div>
+  <div class="note">训练场说明：玩家不死、伤害按「理想打法约 60 秒击杀」缩放；重击冷却默认 2 秒（实战雷霆一击 10 秒）；不刷小怪；资料片 / 脚本首领只用它们的节拍表，机制是训练场通用 4 招。URL：?boss=&amp;diff=normal|heroic&amp;win=300&amp;bpm=1.2&amp;off=（同游戏开关）</div>
 </div>
 <script>/*__ARENA_JS__*/</script>
 </body></html>

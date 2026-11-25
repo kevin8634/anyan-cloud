@@ -53,6 +53,7 @@ function genericDef(e: BossEntry): BossDef {
 // ---------------------------------------------------------------- 可调参数（面板 / URL）
 const P = {
   bossKey: '', diff: 'normal' as BellDifficulty, bpmMul: 1, heavyCd: 2, mute: false,
+  winMs: null as number | null,   // 完美窗口（总宽毫秒，100~400）；null = 按难度（普通 300 / 英雄起 200；?off=bellwide 200 / 150）
   feelL: '', feelR: '',   // 左 / 右键套用的手感 id（空 = 技能自身 id）
 };
 {
@@ -60,6 +61,7 @@ const P = {
   P.bossKey = (hit ?? BOSSES.find(x => x.key === '铸钟巨像') ?? BOSSES[0]).key;
   const d = (Q.get('diff') ?? '').toLowerCase(); if (d === 'heroic' || d === 'hard' || d === '150' || d === 'epic' || d === 'nightmare') P.diff = 'heroic';
   const m = parseFloat(Q.get('bpm') ?? ''); if (Number.isFinite(m) && m > 0) P.bpmMul = Math.min(2, Math.max(0.4, m));
+  const w = parseFloat(Q.get('win') ?? ''); if (Number.isFinite(w) && w > 0) P.winMs = Math.round(Math.min(400, Math.max(100, w)));
 }
 
 // ---------------------------------------------------------------- 战斗单位
@@ -436,10 +438,10 @@ function frame(now: number) {
   if (it.moveDir && it.speed > 0) { boss.pos.x += it.moveDir.x * it.speed * dt; boss.pos.z += it.moveDir.z * it.speed * dt; }
   // 节拍源（和游戏一样从 bellActive() 取）
   const src: BellSource | null = BELL.on ? bellActive() : null;
-  if (src && (!fight || fight.src !== src)) { src.diff = P.diff; fight = new BellBeatFight(src, listener); lastT = src.clock.t; }
+  if (src && (!fight || fight.src !== src)) { src.diff = P.diff; fight = new BellBeatFight(src, listener); fight.windowOverride = P.winMs; lastT = src.clock.t; }
   if (!src && fight && !boss.alive) fight = null;
   if (fight) {
-    fight.src.diff = P.diff;
+    fight.src.diff = P.diff; fight.windowOverride = P.winMs;
     const t = fight.clock.t; if (t < lastT) lastT = t;
     const crossed = t > lastT ? fight.clock.beats(lastT + 1e-9, t) : []; lastT = t;
     fight.update(dt, crossed);
@@ -484,7 +486,13 @@ function bossInfo() {
 const diffSel = $<HTMLSelectElement>('diff');
 /** 难度下拉文案跟着窗口表走（放宽 300 / 200；?off=bellwide 回到 200 / 150） */
 function diffText() { const w = (d: BellDifficulty) => windowFor(d); diffSel.options[0].textContent = `普通 · ${w('normal')}ms（±${w('normal') / 2}）`; diffSel.options[1].textContent = `英雄及以上 · ${w('heroic')}ms（±${w('heroic') / 2}）`; }
-diffText(); diffSel.value = P.diff; diffSel.addEventListener('change', () => { P.diff = diffSel.value as BellDifficulty; diffSel.blur(); });
+diffText(); diffSel.value = P.diff;
+// 完美窗口滑条（100~400ms 总宽）：默认跟难度；换难度时回到该难度的默认值
+const winEl = $<HTMLInputElement>('win'), winOut = $('win-v');
+const winShow = () => { const v = P.winMs ?? windowFor(P.diff); winEl.value = String(v); winOut.textContent = `${v}ms${P.winMs === null ? '' : '*'}`; winOut.title = P.winMs === null ? '按难度' : `手调（难度默认 ${windowFor(P.diff)}ms）`; };
+winEl.addEventListener('input', () => { const v = +winEl.value; P.winMs = v === windowFor(P.diff) ? null : v; winShow(); });
+winShow();
+diffSel.addEventListener('change', () => { P.diff = diffSel.value as BellDifficulty; P.winMs = null; winShow(); diffSel.blur(); });
 function slider(id: string, get: () => number, set: (v: number) => void, fmt: (v: number) => string) {
   const el = $<HTMLInputElement>(id), out = $(id + '-v');
   el.value = String(get()); out.textContent = fmt(get());
