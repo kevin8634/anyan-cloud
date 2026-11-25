@@ -1,0 +1,223 @@
+// 运行：npm run bellbeat —— 钟鸣节拍战命令行模拟（11-25）
+// 1) 一对一首领战（core/BossBrain + core/BellBeat，引擎无关）：本体地下城首领 + 世界首领，每个 10 个种子，四种打法对比：
+//      关   = ?off=bellbeat（原行为基线）；机器人按反应时间翻滚（落地前 0.2 秒 ±80ms）、技能好了就放
+//      随手 = 节拍开，机器人打法不变（看量化本身对 TTK 的影响 + 不看拍时的「顺带完美」率）
+//      踩拍 = 节拍开，机器人对着拍翻滚（落地拍 −30ms ±50ms）、重击等最近一拍再放（±50ms），回响满了立刻爆发
+//      踩拍+空滚 = 踩拍 + 没有威胁时也在拍上空滚刷回响（设计允许「拍点内翻滚 = 完美」，这里量一下上限）
+//    输出：完美率（完美 / 判定次数）、回响获得次数、爆发次数、TTK 与相对「关」的变化、出招量化误差（前摇伸缩、等待占原节奏比、落点离拍误差）
+// 2) 长副本 / 深渊脚本首领（web/raid.ts，命令行跑不了 three.js）：只验节拍表 + snapDelay 量化在 ±15% 内、对齐成功率
+// 3) 关闭对照：BELL_OFF=bellbeat npm run bellbeat:parity 与原快照逐事件比对（见 simBellParity.ts）
+import { CombatUnit, CombatWorld, EffectSystem, StatusSet, Pos, Faction } from './core/Combat';
+import { BossBrain, BossDef } from './core/BossBrain';
+import { DodgeRoll, DEFAULT_DODGE } from './core/Dodge';
+import { BELL, BELL_RULES, BellBeatFight, BeatClock, BellDifficulty, bellActive, bellClearAll, snapDelay, windowFor } from './core/BellBeat';
+import { BOSS_GROK, BOSS_GROK_HP, GROK_NIGHTMARE } from './data/dungeon_darkrock';
+import { BOSS_ROTROOT, BOSS_ROTROOT_HP, ROTROOT_NIGHTMARE } from './data/dungeon_swamp';
+import { applyNightmareMechanic } from './data/dungeon_plus';
+import { WORLD_BOSSES } from './data/world_bosses';
+import { RAID_BELL_BEATS, BELL_BEATS, bellTableForBoss } from './data/bell_beats';
+
+declare const process: { argv: string[]; exitCode?: number };
+let fails = 0;
+const check = (ok: boolean, msg: string) => { console.log(`${ok ? '  ✓' : '  ✗'} ${msg}`); if (!ok) fails++; };
+
+class U implements CombatUnit {
+  status = new StatusSet(); hp: number; ccImmune = false; dmgTaken = 0;
+  onInterrupt?: () => boolean;
+  constructor(public uid: string, public faction: Faction, public maxHp: number, public pos: Pos) { this.hp = maxHp; }
+  get alive() { return this.hp > 0; }
+  getPos() { return this.pos; }
+  onDamaged(a: number) { this.dmgTaken += a; }
+}
+
+type Mode = 'off' | 'naive' | 'rhythm' | 'farm';
+const MODE_NAME: Record<Mode, string> = { off: '关    ', naive: '随手  ', rhythm: '踩拍  ', farm: '踩拍+空滚' };
+interface FightResult { ttk: number; killed: boolean; judged: number; perfect: number; perfDodge: number; perfHeavy: number; echo: number; bursts: number; hitsTaken: number; rolls: number;
+  q: { n: number; stretch: number; wait: number; impactMs: number; unaligned: number }; mechPerMin: number }
+
+function fight(def: BossDef, bossHp: number, mode: Mode, seed: number, diff: BellDifficulty = 'normal'): FightResult {
+  BELL.on = mode !== 'off'; BELL.judge = BELL.quant = BELL.burst = BELL.on;
+  bellClearAll();
+  let s1 = seed * 7919 + 13, s2 = seed * 104729 + 7;
+  const bossRng = () => ((s1 = (s1 * 16807) % 2147483647) / 2147483647);
+  const botRng = () => ((s2 = (s2 * 48271) % 2147483647) / 2147483647);
+  const gauss = (sd: number) => { const u = Math.max(1e-9, botRng()), v = botRng(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v) * sd; };
+
+  const p = new U('玩家', 'player', 1e9, { x: 0, z: 0 });
+  const b = new U('首领', 'enemy', bossHp, { x: 2.5, z: 0 }); b.ccImmune = true;
+  const world: CombatWorld = { units: () => [p, b], resetCooldown: () => {} };
+  const fx = new EffectSystem(world, bossRng);
+  let hitsTaken = 0, mech = 0;
+  const castEnds: number[] = [];
+  let t = 0;
+  const bb = new BossBrain(b, { ...b.pos }, { ...def, config: { ...def.config, moveSpeed: 0, leashRange: 999, aggroRange: 99 } },
+    (tg, d, el) => { if (fx.dealDamage(tg, d, el, b) > 0) hitsTaken++; },
+    { onTelegraph: () => mech++, onCastStart: (_n, ct) => { mech++; castEnds.push(t + ct); }, onSummon: () => mech++, onZone: () => mech++ }, bossRng);
+  b.onInterrupt = () => bb.interrupt();
+  const dr = new DodgeRoll(); dr.cfg = { ...DEFAULT_DODGE, distance: 0.0001 };   // 原地翻滚：只看无敌帧
+  // 玩家输出：普攻 1.2 秒一下、重击（技能）5 秒冷却 3.5 倍；基线约 120 秒击杀
+  const base = bossHp / 120 / (1 / 1.2 + 3.5 / 5);
+  let basicCd = 0, heavyCd = 1, heavyAt: number | null = null, rollPlan: number | null = null, intCd = 0, castSeen: number | null = null;
+  let f: BellBeatFight | null = null;
+  const dt = 1 / 60;
+  const window = windowFor(diff);
+  for (; t < 900 && b.alive; t += dt) {
+    bb.update(dt, p);
+    fx.update(dt);   // EffectSystem.update 里会推进双方状态（无敌帧 / 眩晕 / 易伤），不要再手动 tick
+    const src = BELL.on ? bellActive() : null;
+    if (src && (!f || f.src !== src)) { src.diff = diff; f = new BellBeatFight(src); }
+    const ct = src?.clock.t ?? t;
+    // ---- 威胁：最近一个会砸到玩家的红圈 / 读条完成
+    let next = Infinity;
+    for (const tg of bb.activeTelegraphs) if (Math.hypot(tg.pos.x - p.pos.x, tg.pos.z - p.pos.z) <= tg.radius) next = Math.min(next, t + tg.remaining);
+    for (const e of castEnds) if (e > t - 1e-6 && bb.isCasting) next = Math.min(next, e);
+    if (rollPlan === null && next < Infinity && dr.cooldownLeft(t) <= 0 && !dr.rolling) {
+      // 反应型：落地前 0.2 秒 ±80ms；踩拍型：落地拍 −30ms ±50ms（落地已对齐到拍）
+      const aim = mode === 'rhythm' || mode === 'farm' ? next - 0.03 + gauss(0.05) : next - 0.2 + gauss(0.08);
+      rollPlan = Math.min(next - 0.02, Math.max(t, aim));
+    }
+    if (mode === 'farm' && rollPlan === null && f && next === Infinity && dr.cooldownLeft(t) <= 0 && !dr.rolling) {
+      const nb = f.clock.nextBeat(ct + 0.05);   // 空滚：下一拍上
+      rollPlan = t + (nb - ct) + gauss(0.05);
+    }
+    if (rollPlan !== null && t >= rollPlan) {
+      if (dr.start(p, t, null, { x: 0, z: 1 })) f?.judge('dodge');
+      rollPlan = null;
+    }
+    dr.step(dt);
+    // ---- 打断：读条开始 0.6~1.0 秒后用打断技能（12 秒冷却），四种打法一样
+    intCd -= dt;
+    if (bb.isCasting && intCd <= 0) { castSeen ??= t + 0.6 + botRng() * 0.4; if (t >= castSeen) { bb.interrupt(); intCd = 12; castSeen = null; } } else if (!bb.isCasting) castSeen = null;
+    // ---- 输出（翻滚中不出手）
+    basicCd -= dt; heavyCd -= dt;
+    if (!dr.rolling) {
+      if (basicCd <= 0) { fx.dealDamage(b, base, 'physical', p); basicCd = 1.2; }
+      if (heavyCd <= 0 && heavyAt === null) {
+        heavyAt = (mode === 'rhythm' || mode === 'farm') && f ? t + (f.clock.nextBeat(ct) - ct) + gauss(0.05) : t;
+      }
+      if (heavyAt !== null && t >= heavyAt) { fx.dealDamage(b, base * 3.5, 'physical', p); f?.judge('heavy'); heavyCd = 5; heavyAt = null; }
+    }
+    // ---- 回响满了立刻爆发（随手打法也会按：系统提示了）
+    if (f) {
+      const crossed: never[] = [];
+      f.update(dt, crossed);
+      if (f.burstReady) f.burst(p.pos, world.units());
+    }
+  }
+  const st = f?.stats;
+  const q = bb.quant;
+  return { ttk: t, killed: !b.alive, judged: st?.judged ?? 0, perfect: st?.perfect ?? 0, perfDodge: st?.perfectDodge ?? 0, perfHeavy: st?.perfectHeavy ?? 0, echo: st?.echoGained ?? 0, bursts: st?.bursts ?? 0,
+    hitsTaken, rolls: st?.judgedDodge ?? 0, q: { n: q.n, stretch: q.maxStretchErr, wait: q.maxWaitRatio, impactMs: q.maxImpactErrMs, unaligned: q.unaligned }, mechPerMin: mech / (t / 60) };
+}
+
+// 敏感度：--vuln=0.6 改处决窗口受伤加成（默认 0.3）
+{ const a = process.argv.find(x => x.startsWith('--vuln=')); if (a) { BELL_RULES.execVuln = +a.slice(7); console.log(`（敏感度：处决窗口受伤加成改为 +${BELL_RULES.execVuln * 100}%）`); } }
+const ONLY1 = process.argv.includes('--fights');
+// ---------------------------------------------------------------- 1. 一对一首领战
+const SEEDS = Array.from({ length: 10 }, (_, i) => i + 1);
+const W = WORLD_BOSSES;
+const BOSSES: { name: string; def: BossDef; hp: number; diff?: BellDifficulty }[] = [
+  { name: '监工格罗克（暗岩矿洞 · 普通）', def: BOSS_GROK, hp: BOSS_GROK_HP },
+  { name: '监工格罗克（噩梦，窗口 150ms）', def: applyNightmareMechanic(BOSS_GROK, GROK_NIGHTMARE), hp: Math.round(BOSS_GROK_HP * 1.75), diff: 'nightmare' },
+  { name: '腐根祭司（腐沼神殿 · 普通）', def: BOSS_ROTROOT, hp: BOSS_ROTROOT_HP },
+  { name: '腐根祭司（噩梦，窗口 150ms）', def: applyNightmareMechanic(BOSS_ROTROOT, ROTROOT_NIGHTMARE), hp: Math.round(BOSS_ROTROOT_HP * 1.75), diff: 'nightmare' },
+  ...Object.values(W).map(w => ({ name: `${w.boss.name}（世界首领）`, def: w.boss, hp: w.mob.hp })),
+];
+const avg = (a: number[]) => a.reduce((s, x) => s + x, 0) / Math.max(1, a.length);
+const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
+console.log('== 1. 一对一首领战（每种打法 10 个种子取平均；玩家输出固定，基线约 120 秒）==');
+const table: string[] = [];
+const summary: Record<Mode, { perf: number[]; dTtk: number[]; bursts: number[]; echo: number[] }> = { off: { perf: [], dTtk: [], bursts: [], echo: [] }, naive: { perf: [], dTtk: [], bursts: [], echo: [] }, rhythm: { perf: [], dTtk: [], bursts: [], echo: [] }, farm: { perf: [], dTtk: [], bursts: [], echo: [] } };
+let worstStretch = 0, worstWait = 0, worstImpact = 0, totalQ = 0, totalUn = 0;
+for (const B of BOSSES) {
+  const tbl = bellTableForBoss(B.def);
+  console.log(`\n  ${B.name}  节拍 ${tbl.phases.map(s => s.bpm).join('→')} BPM（${tbl.source === 'hand' ? '手写' : '推导'}）  完美窗口 ${windowFor(B.diff)}ms`);
+  let offTtk = 0;
+  for (const m of ['off', 'naive', 'rhythm', 'farm'] as Mode[]) {
+    const rs = SEEDS.map(s => fight(B.def, B.hp, m, s, B.diff ?? 'normal'));
+    const ttk = avg(rs.map(r => r.ttk));
+    if (m === 'off') offTtk = ttk;
+    const judged = rs.reduce((s, r) => s + r.judged, 0), perfect = rs.reduce((s, r) => s + r.perfect, 0);
+    const pr = judged ? perfect / judged : 0;
+    const echo = avg(rs.map(r => r.echo)), bursts = avg(rs.map(r => r.bursts));
+    const d = offTtk ? ttk / offTtk - 1 : 0;
+    const qn = rs.reduce((s, r) => s + r.q.n, 0), qun = rs.reduce((s, r) => s + r.q.unaligned, 0);
+    const qs = Math.max(...rs.map(r => r.q.stretch)), qw = Math.max(...rs.map(r => r.q.wait)), qi = Math.max(...rs.map(r => r.q.impactMs));
+    if (m !== 'off') { worstStretch = Math.max(worstStretch, qs); worstWait = Math.max(worstWait, qw); worstImpact = Math.max(worstImpact, qi); totalQ += qn; totalUn += qun; }
+    summary[m].perf.push(pr); summary[m].dTtk.push(d); summary[m].bursts.push(bursts); summary[m].echo.push(echo);
+    const kills = rs.filter(r => r.killed).length;
+    console.log(`    ${MODE_NAME[m]}：TTK ${ttk.toFixed(1)}s（${m === 'off' ? '基线' : (d >= 0 ? '+' : '') + pct(d)}）击杀 ${kills}/10  机制 ${avg(rs.map(r => r.mechPerMin)).toFixed(1)}/分`
+      + (m === 'off' ? `  受击 ${avg(rs.map(r => r.hitsTaken)).toFixed(1)}（含近战）` : `  受击 ${avg(rs.map(r => r.hitsTaken)).toFixed(1)}  完美率 ${pct(pr)}（翻滚 ${avg(rs.map(r => r.perfDodge)).toFixed(1)} / 重击 ${avg(rs.map(r => r.perfHeavy)).toFixed(1)} / 判定 ${(judged / rs.length).toFixed(1)}）  回响 ${echo.toFixed(1)}  爆发 ${bursts.toFixed(2)}`
+      + `  量化：出招 ${(qn / rs.length).toFixed(1)} 次 前摇伸缩≤${pct(qs)} 等待≤原节奏${pct(qw)} 落点离拍≤${qi.toFixed(1)}ms 未对齐 ${qun}`));
+    table.push([B.name, m, ttk.toFixed(1), m === 'off' ? '' : pct(d), m === 'off' ? '' : pct(pr), echo.toFixed(1), bursts.toFixed(2)].join(','));
+  }
+}
+console.log('\n  汇总（各首领平均）：');
+for (const m of ['naive', 'rhythm', 'farm'] as Mode[]) console.log(`    ${MODE_NAME[m]}：完美率 ${pct(avg(summary[m].perf))}  回响 ${avg(summary[m].echo).toFixed(1)}/场  爆发 ${avg(summary[m].bursts).toFixed(2)}/场  TTK 变化 ${(avg(summary[m].dTtk) >= 0 ? '+' : '') + pct(avg(summary[m].dTtk))}`);
+check(worstStretch <= BELL_RULES.quantTol + 1e-9, `出招量化：前摇 / 读条伸缩最大 ${pct(worstStretch)}（≤ 15%）`);
+check(worstWait <= BELL_RULES.quantTol + 1e-9, `出招量化：等拍最长占该招冷却 ${pct(worstWait)}（≤ 15%）`);
+check(worstImpact <= 20.5, `出招量化：落点离拍最大 ${worstImpact.toFixed(1)}ms（有前摇的招式 0ms；召唤 / 毒池这类立即生效的招式在过拍那一帧出，容差 max(20ms, 1 帧)）`);
+console.log(`    量化共 ${totalQ} 次，等满 15% 仍未对齐（按原时机出招）${totalUn} 次（${pct(totalUn / Math.max(1, totalQ))}）`);
+check(avg(summary.rhythm.perf) > avg(summary.naive.perf), '踩拍打法完美率高于随手打法');
+
+if (ONLY1) { console.log(fails ? `\n${fails} 项未通过` : '\n全部通过'); if (fails) process.exitCode = 1; }
+else {
+// ---------------------------------------------------------------- 2. 脚本首领（长副本 / 三首领副本 / 深渊）与全部节拍表
+console.log('\n== 2. 节拍表与脚本首领量化（snapDelay：冷却 / 读条 / 红圈在 ±15% 内吸到拍点）==');
+{
+  let rng = 12345; const r = () => ((rng = (rng * 16807) % 2147483647) / 2147483647);
+  const CDS = [3.6, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 25, 30, 35], LEADS = [0.9, 1.1, 1.2, 1.4, 1.5, 1.6, 1.8, 2, 2.2, 2.5, 3, 6];
+  const rows: string[] = [];
+  let worst = 0, aligned = 0, n = 0;
+  for (const tbl of [...Object.values(RAID_BELL_BEATS), ...Object.values(BELL_BEATS)]) {
+    let a = 0, k = 0;
+    for (let ph = 0; ph < tbl.phases.length; ph++) {
+      const c = new BeatClock(tbl); c.setPhase(ph); c.update(5);
+      for (let i = 0; i < 200; i++) {
+        c.update(r() * 0.9);
+        const d = (i % 2 ? CDS : LEADS)[Math.floor(r() * (i % 2 ? CDS.length : LEADS.length))];
+        const v = snapDelay(c, c.t, d);
+        worst = Math.max(worst, Math.abs(v / d - 1)); k++; n++;
+        if (Math.abs(c.nearest(c.t + v).delta) < 1e-6) { a++; aligned++; }
+      }
+    }
+    rows.push(`${tbl.key}(${tbl.phases.map(s => s.bpm).join('→')}${tbl.source === 'hand' ? '·手写' : ''}) ${pct(a / k)}`);
+  }
+  for (let i = 0; i < rows.length; i += 4) console.log('    ' + rows.slice(i, i + 4).join('   '));
+  check(worst <= BELL_RULES.quantTol + 1e-9, `全部 ${Object.keys(RAID_BELL_BEATS).length + Object.keys(BELL_BEATS).length} 条节拍表：吸附伸缩最大 ${pct(worst)}（≤ 15%）`);
+  console.log(`    随机冷却 / 前摇共 ${n} 次，吸到拍点 ${pct(aligned / n)}（其余对不上拍的保持原值，不超出 ±15%）`);
+}
+
+// ---------------------------------------------------------------- 3. 判定窗口 / 回响 / 爆发单元
+console.log('\n== 3. 判定 / 回响 / 爆发 ==');
+{
+  BELL.on = BELL.judge = BELL.burst = BELL.quant = true; bellClearAll();
+  const tbl = { key: 't', name: 't', source: 'hand' as const, phases: [{ bpm: 60 }] };
+  const c = new BeatClock(tbl);
+  const boss = new U('B', 'enemy', 1000, { x: 0, z: 0 }); boss.ccImmune = true;
+  const add = new U('A', 'enemy', 100, { x: 3, z: 0 });
+  const far = new U('F', 'enemy', 100, { x: 30, z: 0 });
+  const fN = new BellBeatFight({ key: 't', clock: c, unit: boss, diff: 'normal', quant: { n: 0, maxStretchErr: 0, maxWaitRatio: 0, maxImpactErrMs: 0, unaligned: 0 }, engagedAt: 0 });
+  c.t = 1.099; check(fN.judge('dodge')!.perfect, '普通：拍后 99ms 翻滚 = 完美（窗口 200ms 总宽）');
+  c.t = 2.101; check(!fN.judge('dodge')!.perfect && fN.echo === 1, '普通：拍后 101ms = 落拍，不扣层（回响仍 1）');
+  const fH = new BellBeatFight({ ...fN.src, diff: 'heroic' });
+  c.t = 3.074; check(fH.judge('heavy')!.perfect, '英雄及以上：拍后 74ms = 完美（窗口 150ms）');
+  c.t = 4.076; check(!fH.judge('heavy')!.perfect, '英雄及以上：拍后 76ms = 落拍');
+  c.t = 5.0; fN.judge('heavy'); c.t = 5.01; const dup = fN.judge('heavy')!; check(!!dup.dup && fN.echo === 2, '同一拍多段重击只叠 1 层');
+  for (let i = 6; i <= 8; i++) { c.t = i; fN.judge('dodge'); }
+  check(fN.echo === 5 && fN.burstReady, `回响满 ${BELL_RULES.echoMax} 层可以爆发`);
+  check(fN.burst({ x: 0, z: 0 }, [boss, add, far]) && fN.echo === 0, '爆发消耗全部回响');
+  check(add.status.isStunned && !far.status.isStunned, `范围 ${BELL_RULES.burstRadius} 米内小怪眩晕，范围外不受影响`);
+  check(boss.status.isStunned && Math.abs(boss.status.vuln - BELL_RULES.execVuln) < 1e-9, `首领（免控）进入 ${BELL_RULES.execSec} 秒处决窗口：眩晕 + 受伤 +${BELL_RULES.execVuln * 100}%`);
+  boss.status.tick(BELL_RULES.execSec + 0.01);
+  check(!boss.status.isStunned && boss.status.vuln === 0, '处决窗口结束');
+  BELL.burst = false; const fx2 = new BellBeatFight(fN.src); c.t = 9; fx2.judge('dodge'); check(fx2.echo === 0 && fx2.stats.perfect === 1, '?off=bellburst：仍判定完美，但不叠回响、不能爆发');
+  BELL.burst = true;
+}
+
+// ---------------------------------------------------------------- 输出 CSV（给表格用）
+console.log('\n== CSV（首领,打法,TTK秒,TTK变化,完美率,回响/场,爆发/场）==');
+for (const l of table) console.log('  ' + l);
+console.log(fails ? `\n${fails} 项未通过` : '\n全部通过');
+if (fails) process.exitCode = 1;
+}

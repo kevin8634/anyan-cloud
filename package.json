@@ -51,7 +51,9 @@
     "gearname": "tsc && node dist/simGearName.js",
     "gearconsist": "tsc && node dist/simGearConsist.js",
     "talent3": "tsc && node dist/simTalent3.js",
-    "linkage": "tsc && node dist/simLinkage.js"
+    "linkage": "tsc && node dist/simLinkage.js",
+    "bellbeat": "tsc && node dist/simBellBeat.js",
+    "bellbeat:parity": "tsc && node dist/simBellParity.js"
   },
   "keywords": [],
   "author": "",
