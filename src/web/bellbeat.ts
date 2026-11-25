@@ -3,7 +3,7 @@
 // 这里只做：读开关、挑当前在打的首领钟、翻滚 / 重击命中送判定、钟声音效、地面金环收缩提示、底部钟铃时间轴、回响 5 格、
 // PERFECT 文字、完美金色冲击波 + 打击感放大、钟鸣爆发演出（金钟虚影 + 冲击波）、外部技能手感表接入。
 // 只用现有管线：GameAudio.extTone（合成钟声，非整数泛音）、bossfx.shockwave / pillar、vfx.fx / live、models.makeRing、three 程序几何；不加外部资源。
-// 开关：?off=bellbeat 全关（不建 DOM、不建网格、不判定，首领也不量化）；子开关 bellquant / bellburst / bellfeel / bellhud / bellring / bellsfx / bellfx / skillfeel
+// 开关：?off=bellbeat 全关（不建 DOM、不建网格、不判定，首领也不量化）；子开关 bellquant / bellburst / bellfeel / bellhud / bellring / bellsfx / bellfx / skillfeel / bellheavy / bellwide（窗口回到 200 / 150）
 import * as THREE from 'three';
 import type { Ctx, Enemy } from './main';
 import { BELL, BELL_RULES, BellBeatFight, BellListener, BellSource, BellTone, BeatTick, JudgeResult, bellActive, bellFlagsFromOff, bellOn } from '../core/BellBeat';

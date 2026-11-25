@@ -121,9 +121,9 @@ const SEEDS = Array.from({ length: 10 }, (_, i) => i + 1);
 const W = WORLD_BOSSES;
 const BOSSES: { name: string; def: BossDef; hp: number; diff?: BellDifficulty }[] = [
   { name: '监工格罗克（暗岩矿洞 · 普通）', def: BOSS_GROK, hp: BOSS_GROK_HP },
-  { name: '监工格罗克（噩梦，窗口 150ms）', def: applyNightmareMechanic(BOSS_GROK, GROK_NIGHTMARE), hp: Math.round(BOSS_GROK_HP * 1.75), diff: 'nightmare' },
+  { name: `监工格罗克（噩梦，窗口 ${windowFor('nightmare')}ms）`, def: applyNightmareMechanic(BOSS_GROK, GROK_NIGHTMARE), hp: Math.round(BOSS_GROK_HP * 1.75), diff: 'nightmare' },
   { name: '腐根祭司（腐沼神殿 · 普通）', def: BOSS_ROTROOT, hp: BOSS_ROTROOT_HP },
-  { name: '腐根祭司（噩梦，窗口 150ms）', def: applyNightmareMechanic(BOSS_ROTROOT, ROTROOT_NIGHTMARE), hp: Math.round(BOSS_ROTROOT_HP * 1.75), diff: 'nightmare' },
+  { name: `腐根祭司（噩梦，窗口 ${windowFor('nightmare')}ms）`, def: applyNightmareMechanic(BOSS_ROTROOT, ROTROOT_NIGHTMARE), hp: Math.round(BOSS_ROTROOT_HP * 1.75), diff: 'nightmare' },
   ...Object.values(W).map(w => ({ name: `${w.boss.name}（世界首领）`, def: w.boss, hp: w.mob.hp })),
 ];
 const avg = (a: number[]) => a.reduce((s, x) => s + x, 0) / Math.max(1, a.length);
@@ -201,11 +201,14 @@ console.log('\n== 3. 判定 / 回响 / 爆发 ==');
   const add = new U('A', 'enemy', 100, { x: 3, z: 0 });
   const far = new U('F', 'enemy', 100, { x: 30, z: 0 });
   const fN = new BellBeatFight({ key: 't', clock: c, unit: boss, diff: 'normal', quant: { n: 0, maxStretchErr: 0, maxWaitRatio: 0, maxImpactErrMs: 0, unaligned: 0 }, engagedAt: 0 });
-  c.t = 1.099; check(fN.judge('dodge')!.perfect, '普通：拍后 99ms 翻滚 = 完美（窗口 200ms 总宽）');
-  c.t = 2.101; check(!fN.judge('dodge')!.perfect && fN.echo === 1, '普通：拍后 101ms = 落拍，不扣层（回响仍 1）');
+  const hN = windowFor('normal') / 2, hH = windowFor('heroic') / 2;   // 半宽（毫秒）：bellwide 开 150 / 100，关 100 / 75
+  c.t = 1 + (hN - 1) / 1000; check(fN.judge('dodge')!.perfect, `普通：拍后 ${hN - 1}ms 翻滚 = 完美（窗口 ${hN * 2}ms 总宽）`);
+  c.t = 2 + (hN + 1) / 1000; check(!fN.judge('dodge')!.perfect && fN.echo === 1, `普通：拍后 ${hN + 1}ms = 落拍，不扣层（回响仍 1）`);
   const fH = new BellBeatFight({ ...fN.src, diff: 'heroic' });
-  c.t = 3.074; check(fH.judge('heavy')!.perfect, '英雄及以上：拍后 74ms = 完美（窗口 150ms）');
-  c.t = 4.076; check(!fH.judge('heavy')!.perfect, '英雄及以上：拍后 76ms = 落拍');
+  c.t = 3 + (hH - 1) / 1000; check(fH.judge('heavy')!.perfect, `英雄及以上：拍后 ${hH - 1}ms = 完美（窗口 ${hH * 2}ms）`);
+  c.t = 4 + (hH + 1) / 1000; check(!fH.judge('heavy')!.perfect, `英雄及以上：拍后 ${hH + 1}ms = 落拍`);
+  { const w0 = BELL.wide; BELL.wide = true; const a = [windowFor('normal'), windowFor('heroic'), windowFor('nightmare'), windowFor('hell')]; BELL.wide = false; const b = [windowFor('normal'), windowFor('heroic'), windowFor('nightmare'), windowFor('hell')]; BELL.wide = w0;
+    check(a.join() === '300,200,200,200' && b.join() === '200,150,150,150', `窗口：放宽 ${a.join('/')}ms（普通/英雄/噩梦/炼狱），?off=bellwide ${b.join('/')}ms`); }
   c.t = 5.0; fN.judge('heavy'); c.t = 5.01; const dup = fN.judge('heavy')!; check(!!dup.dup && fN.echo === 2, '同一拍多段重击只叠 1 层');
   for (let i = 6; i <= 8; i++) { c.t = i; fN.judge('dodge'); }
   check(fN.echo === 5 && fN.burstReady, `回响满 ${BELL_RULES.echoMax} 层可以爆发`);
@@ -216,7 +219,7 @@ console.log('\n== 3. 判定 / 回响 / 爆发 ==');
   check(!boss.status.isStunned && boss.status.vuln === 0, '处决窗口结束');
   { const fM = new BellBeatFight({ ...fN.src, diff: 'normal' });
     c.t = 10.05; check(Math.abs(fM.heavyDamageMul() - (1 + BELL_RULES.perfectHeavyDmg)) < 1e-9, `完美重击（拍后 50ms）伤害 ×${(1 + BELL_RULES.perfectHeavyDmg).toFixed(2)}`);
-    c.t = 10.3; check(fM.heavyDamageMul() === 1, '落拍重击伤害 ×1');
+    c.t = 10.4; check(fM.heavyDamageMul() === 1, '落拍重击伤害 ×1');
     BELL.heavy = false; c.t = 11.0; check(fM.heavyDamageMul() === 1 && fM.judge('heavy')!.perfect, '?off=bellheavy：仍判定完美 / 叠回响，但不加伤'); BELL.heavy = true; }
   BELL.burst = false; const fx2 = new BellBeatFight(fN.src); c.t = 9; fx2.judge('dodge'); check(fx2.echo === 0 && fx2.stats.perfect === 1, '?off=bellburst：仍判定完美，但不叠回响、不能爆发');
   BELL.burst = true;

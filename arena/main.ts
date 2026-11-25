@@ -7,7 +7,7 @@
 // 不 import src/dlc：资料片首领只读 bell_beats 表（按名字登记），机制用训练场通用 4 招。
 // URL：?boss=<表 key 或名字>&diff=normal|heroic|200|150&bpm=<倍率>&off=<同游戏的 ?off= 开关>
 import * as THREE from 'three';
-import { BELL, BELL_RULES, BeatClock, BeatTick, BellBeatFight, BellBeatTable, BellDifficulty, BellListener, BellSource, BellTone, JudgeResult, bellActive, bellClearAll, bellFlagsFromOff, bellOn, judgeAt } from '../src/core/BellBeat';
+import { BELL, BELL_RULES, BeatClock, BeatTick, BellBeatFight, BellBeatTable, BellDifficulty, BellListener, BellSource, BellTone, JudgeResult, bellActive, bellClearAll, bellFlagsFromOff, bellOn, judgeAt, windowFor } from '../src/core/BellBeat';
 import { BossBrain, BossDef, BossIntent } from '../src/core/BossBrain';
 import { CombatUnit, CombatWorld, EffectSystem, Faction, Pos, StatusSet } from '../src/core/Combat';
 import { DodgeRoll } from '../src/core/Dodge';
@@ -464,7 +464,10 @@ function bossInfo() {
     + `机制：${entry.def ? '游戏真实 BossDef' : '训练场通用 4 招（该首领的机制在 web/raid.ts / 资料片里，训练场不载入）'} · 血量 ${entry.hp}`
     + (t.note ? `<br><i>${t.note}</i>` : '');
 }
-const diffSel = $<HTMLSelectElement>('diff'); diffSel.value = P.diff; diffSel.addEventListener('change', () => { P.diff = diffSel.value as BellDifficulty; diffSel.blur(); });
+const diffSel = $<HTMLSelectElement>('diff');
+/** 难度下拉文案跟着窗口表走（放宽 300 / 200；?off=bellwide 回到 200 / 150） */
+function diffText() { const w = (d: BellDifficulty) => windowFor(d); diffSel.options[0].textContent = `普通 · ${w('normal')}ms（±${w('normal') / 2}）`; diffSel.options[1].textContent = `英雄及以上 · ${w('heroic')}ms（±${w('heroic') / 2}）`; }
+diffText(); diffSel.value = P.diff; diffSel.addEventListener('change', () => { P.diff = diffSel.value as BellDifficulty; diffSel.blur(); });
 function slider(id: string, get: () => number, set: (v: number) => void, fmt: (v: number) => string) {
   const el = $<HTMLInputElement>(id), out = $(id + '-v');
   el.value = String(get()); out.textContent = fmt(get());

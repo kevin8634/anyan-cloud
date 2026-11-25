@@ -15,15 +15,16 @@
 //   bellfx     只关完美金色冲击波与爆发演出（金钟虚影 + 冲击波）
 //   skillfeel  只关外部技能手感 JSON 读取层（core/SkillFeel.ts）
 //   bellheavy  只关「完美重击本身伤害加成」（11-25 数值：+15%，BELL_RULES.perfectHeavyDmg；处决窗口 +30% 不受影响）
+//   bellwide   只关「放宽窗口」（11-25 第三轮：普通 300ms / 高难 200ms）→ 回到原 200 / 150ms
 import type { CombatUnit, Pos } from './Combat';
 
 // ---------------------------------------------------------------- 开关
-export interface BellFlags { on: boolean; quant: boolean; judge: boolean; burst: boolean; feel: boolean; hud: boolean; ring: boolean; sfx: boolean; fx: boolean; skillfeel: boolean; heavy: boolean }
+export interface BellFlags { on: boolean; quant: boolean; judge: boolean; burst: boolean; feel: boolean; hud: boolean; ring: boolean; sfx: boolean; fx: boolean; skillfeel: boolean; heavy: boolean; wide: boolean }
 export const BELL_SUBFLAGS: Record<Exclude<keyof BellFlags, 'on' | 'judge'>, string> = {
-  quant: 'bellquant', burst: 'bellburst', feel: 'bellfeel', hud: 'bellhud', ring: 'bellring', sfx: 'bellsfx', fx: 'bellfx', skillfeel: 'skillfeel', heavy: 'bellheavy',
+  quant: 'bellquant', burst: 'bellburst', feel: 'bellfeel', hud: 'bellhud', ring: 'bellring', sfx: 'bellsfx', fx: 'bellfx', skillfeel: 'skillfeel', heavy: 'bellheavy', wide: 'bellwide',
 };
 /** 全局开关（默认全开；命令行模拟 / 表现层按需改） */
-export const BELL: BellFlags = { on: true, quant: true, judge: true, burst: true, feel: true, hud: true, ring: true, sfx: true, fx: true, skillfeel: true, heavy: true };
+export const BELL: BellFlags = { on: true, quant: true, judge: true, burst: true, feel: true, hud: true, ring: true, sfx: true, fx: true, skillfeel: true, heavy: true, wide: true };
 /** 按 ?off= 列表设开关：含 bellbeat → 全关；其余按子开关名逐项关 */
 export function bellFlagsFromOff(off: string | string[]) {
   const list = (Array.isArray(off) ? off : off.split(',')).map(s => s.trim().toLowerCase()).filter(Boolean);
@@ -35,9 +36,13 @@ export function bellFlagsFromOff(off: string | string[]) {
 export const bellOn = (k?: keyof BellFlags) => BELL.on && (k ? BELL[k] : true);
 
 // ---------------------------------------------------------------- 数值
-/** 完美窗口（总宽，毫秒；拍点前后各一半）。普通 = 200（±100）；英雄 / 史诗 / 噩梦 / 炼狱 / 资料片困难 = 150（±75） */
+/**
+ * 完美窗口（总宽，毫秒；拍点前后各一半）。11-25 第三轮放宽（Rhett 同意）：普通 = 300（±150）；英雄 / 史诗 / 噩梦 / 炼狱 / 深渊 11 层起 / 资料片困难 = 200（±100）。
+ * ?off=bellwide 回到原值：普通 200（±100）/ 高难 150（±75）
+ */
 export type BellDifficulty = 'normal' | 'heroic' | 'epic' | 'nightmare' | 'hell' | 'hard';
-export const BELL_WINDOW_MS: Record<BellDifficulty, number> = { normal: 200, heroic: 150, epic: 150, nightmare: 150, hell: 150, hard: 150 };
+export const BELL_WINDOW_MS: Record<BellDifficulty, number> = { normal: 300, heroic: 200, epic: 200, nightmare: 200, hell: 200, hard: 200 };
+export const BELL_WINDOW_MS_NARROW: Record<BellDifficulty, number> = { normal: 200, heroic: 150, epic: 150, nightmare: 150, hell: 150, hard: 150 };
 export const BELL_RULES = {
   echoMax: 5,             // 回响满层
   burstRadius: 8,         // 钟鸣爆发范围（米，以玩家为圆心）
@@ -166,7 +171,7 @@ export const newQuantStat = (): QuantStat => ({ n: 0, maxStretchErr: 0, maxWaitR
 // ---------------------------------------------------------------- 判定
 export type PerfectKind = 'dodge' | 'heavy';
 export interface JudgeResult { perfect: boolean; deltaMs: number; beatTime: number; windowMs: number; kind: PerfectKind; dup?: boolean }
-export const windowFor = (d: BellDifficulty | undefined) => BELL_WINDOW_MS[d ?? 'normal'] ?? 200;
+export const windowFor = (d: BellDifficulty | undefined) => { const T = bellOn('wide') ? BELL_WINDOW_MS : BELL_WINDOW_MS_NARROW; return T[d ?? 'normal'] ?? T.normal; };
 export function judgeAt(clock: BeatClock, at: number, windowMs: number, kind: PerfectKind): JudgeResult {
   const n = clock.nearest(at);
   const deltaMs = n.delta * 1000;
