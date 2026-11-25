@@ -39,11 +39,17 @@ export class HitFeel {
   readonly log: { ev: FeelEvent; stop: number; shake: number }[] = [];
   constructor(public settings: FeelSettings = { shake: true, shakeIntensity: 1, hitStop: true }) {}
 
-  emit(ev: FeelEvent, mul = 1, dir?: { x: number; z: number }) {
+  /** stopMul：11-25 钟鸣节拍完美命中 ×1.5（默认 1 = 原行为） */
+  emit(ev: FeelEvent, mul = 1, dir?: { x: number; z: number }, stopMul = 1) {
     const f = FEEL_TABLE[ev];
-    const stop = this.settings.hitStop ? f.stop : 0;
-    const shake = this.settings.shake ? f.shake * this.settings.shakeIntensity * mul : 0;
-    if (stop > this.stop) { this.stop = stop; this.stopScale = f.scale ?? 0.08; }
+    return this.emitRaw(f.stop * stopMul, f.shake * mul, f.scale ?? 0.08, dir, ev);
+  }
+
+  /** 11-25 直接给顿帧（秒）/ 震动强度（0~1，× 设置强度）/ 顿帧时间倍率：外部技能手感表（core/SkillFeel.ts）与完美命中放大用 */
+  emitRaw(stopSec: number, shakeAmt: number, scale = 0.08, dir?: { x: number; z: number }, ev: FeelEvent = 'hit') {
+    const stop = this.settings.hitStop ? Math.max(0, stopSec) : 0;
+    const shake = this.settings.shake ? Math.max(0, shakeAmt) * this.settings.shakeIntensity : 0;
+    if (stop > this.stop) { this.stop = stop; this.stopScale = scale; }
     this.shake = Math.min(1.2, Math.max(this.shake, shake));
     if (dir && shake > 0) { const l = Math.hypot(dir.x, dir.z); if (l > 1e-4) { this.dirX = dir.x / l; this.dirZ = dir.z / l; this.push = Math.min(1, Math.max(this.push, shake)); } }
     this.log.push({ ev, stop, shake });
