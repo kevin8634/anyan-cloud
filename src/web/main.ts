@@ -180,6 +180,7 @@ import { bindRegional, regionalUpdate, regionalOnZone, repSave, repLoad, repOnQu
 import { bindExplore, exBuild, exShow, exUpdate, exSave, exLoad, exNoteCast, sprintMul, exDebug, exState, exClock, exInteract } from './explore';
 import { wbSoulCheck } from './worldboss';
 import { bindPackBoss, packBossHud } from './packboss';
+import { bindBellBeat, bellTick, bellOnDodge, bellBurstKey } from './bellbeat';   // 11-25 钟鸣节拍战（?off=bellbeat 全关）
 import { bindPackDungeon, packDungeonUpdate, packDungeonHere, enterPackDungeon, packDungeonEntry, packDungeonEnd, packDungeonState, packDungeonUnits, packDungeons } from './packdungeon';   // v1.2.16 内容包小副本
 import { bindPackRt, packEvent } from './packrt';   // v1.1.1 内容包战斗运行时
 import { bindExtKey, extKeyUpdate, extKeyUse } from './extkey';   // v1.1.1 扩展按键（第 7 键）
@@ -1162,6 +1163,7 @@ bindSmith(C);   // → smith.ts（v0.5 C：锁定 / 批量分解 / 兑换）
 bindEnemies(C);   // → enemies.ts
 bindWorldBoss(C);   // → worldboss.ts（v0.9.3d）
 bindPackBoss(C);   // → packboss.ts（v1.1.0 内容包首领）
+bindBellBeat(C);   // → bellbeat.ts（11-25 钟鸣节拍战：HUD / 金环 / 钟声 / 判定 / 爆发）
 bindPackDungeon(C);   // → packdungeon.ts（v1.2.16 内容包小副本）
 bindExtKey(C);   // → extkey.ts（v1.1.1 扩展按键）
 bindSlotKey(C);   // → slotkey.ts（v1.2.15 第 8 技能格）
@@ -1462,6 +1464,7 @@ function tryDodge(): boolean {
   audio.roll();
   particles.emit({ x: player.pos.x, y: 0.1, z: player.pos.z }, { count: 14, color: 0xb59a6a, color2: 0x8a7a66, speed: 2.5, up: 0.6, life: 0.5, size: 0.4, gravity: 3 });
   tutEvent('roll');
+  bellOnDodge();   // 11-25 钟鸣节拍：拍点内翻滚 = 完美
   return true;
 }
 /** 翻滚中：按 core 给出的位移移动 + 拖尾（无敌帧期间偏蓝白的残影粒子）；没有骨骼动画的模型就整个前倾 */
@@ -1539,6 +1542,7 @@ window.addEventListener('keydown', e => {
   if (k === 'f') { if (cls.id === 'alchemy') alchemySmoke(); else chronoRewind(); }   // F：时砂行者 回溯 / 炼金投弹手 推进烟雾
   if (k === 'g' && !anyPanelOpen()) slotKeyUse();   // v1.2.15 第 8 技能格（格子空 = 什么都不做；副本攻略改到副本 HUD「攻略」按钮 / 副本地图）
   if (k === 'shift') { tryDodge(); e.preventDefault(); }
+  if (k === 'v' && !anyPanelOpen()) bellBurstKey();   // 11-25 钟鸣爆发（回响满 5 层；?off=bellbeat / bellburst 时什么都不做）
   // Esc：有面板就全部关掉，没有面板就打开设置
   if (k === 'escape') { if (anyPanelOpen()) panels.forEach(p => togglePanel(p, false)); else togglePanel('settings', true); }
   if (k === 'e') { const it = currentInteractable(); if (it && !anyPanelOpen()) it.act(); }
@@ -2156,6 +2160,7 @@ function step(nowMs: number, forced: boolean) {
     const edt = chronoFrozen() || rec.freezeAI ? 0 : dt;
     updateEnemies(edt);
     updateRaid(edt);
+    bellTick(edt);   // 11-25 钟鸣节拍战（没有在打的首领 = 直接返回）
     for (const n of npcs) if (n.z === zone) n.rig.anim?.update(dt);
     if (pendingArrive) onAutoArrive();
     updateGuide(rawDt);

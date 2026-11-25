@@ -8,6 +8,7 @@ import { classExtCanCast, classExtCast, classExtHits, classExtFx, classExtHasFx,
 // 从 main.ts 拆出（tools/split-main.cjs）：引用 main 的状态都走上下文 CX（惰性 getter），在 main 原位置调用 bindCasting(C) 初始化
 import { resBeforeCast, resAfterCast, res } from './reshud';
 import { resFreeUlt } from '../core/Resource';
+import { bellOnHit, skillFeelKnockback } from './bellbeat';   // 11-25 钟鸣节拍：重击命中判定 + 外部技能手感表（?off=bellbeat / ?off=skillfeel）
 import * as THREE from 'three';
 import { VFXTEX } from './vfxtex.gen';   // 11-07 天神下凡贴图
 import { withZoneStyle } from './zonestorm';   // v1.2.83
@@ -503,12 +504,14 @@ export function applyHits(s: ResolvedSkill, hits: Enemy[], center?: Pos) {   // 
     { const fd = CX.target && CX.target.alive ? { x: CX.target.pos.x - CX.player.pos.x, z: CX.target.pos.z - CX.player.pos.z } : undefined;   // v1.2.56 震屏沿攻击方向
       if (CX.castStat.crit) { CX.feel.emit('crit', 1, fd); prewarmNote('feel:crit'); } else if (melee) { CX.feel.emit('hit', 1, fd); prewarmNote('feel:hit'); } }
   }
+  if (CX.castStat.hits) bellOnHit(s, live);   // 11-25 钟鸣节拍：重击命中首领送完美判定；外部手感表的顿帧 / 震屏
   if (live.some(h => h.isDummy)) tutEvent('dummyHit', s.slot);
   const kb = s.effects.find(e => e.type === 'knockback');
-  if (kb && kb.type === 'knockback') for (const h of live) {
+  const kbDist = skillFeelKnockback(s, kb && kb.type === 'knockback' ? kb.distance : undefined);   // 没有外部表 = 原值
+  if (kbDist > 0) for (const h of live) {
     if (!h.alive || h.isBoss) continue;
     const dir = new THREE.Vector3().subVectors(h.pos, CX.player.pos).setY(0).normalize();
-    h.pos.addScaledVector(dir, kb.distance);
+    h.pos.addScaledVector(dir, kbDist);
   }
 }
 

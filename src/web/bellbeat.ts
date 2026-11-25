@@ -1,0 +1,291 @@
+// ========== 钟鸣节拍战 · 表现层（11-25） ==========
+// 规则在 core/BellBeat.ts（节拍时钟 / 量化 / 判定 / 回响 / 爆发 / 处决），首领时钟由 core/BossBrain 与 raid.ts RaidBoss 推进并登记；
+// 这里只做：读开关、挑当前在打的首领钟、翻滚 / 重击命中送判定、钟声音效、地面金环收缩提示、底部钟铃时间轴、回响 5 格、
+// PERFECT 文字、完美金色冲击波 + 打击感放大、钟鸣爆发演出（金钟虚影 + 冲击波）、外部技能手感表接入。
+// 只用现有管线：GameAudio.extTone（合成钟声，非整数泛音）、bossfx.shockwave / pillar、vfx.fx / live、models.makeRing、three 程序几何；不加外部资源。
+// 开关：?off=bellbeat 全关（不建 DOM、不建网格、不判定，首领也不量化）；子开关 bellquant / bellburst / bellfeel / bellhud / bellring / bellsfx / bellfx / skillfeel
+import * as THREE from 'three';
+import type { Ctx, Enemy } from './main';
+import { BELL, BELL_RULES, BellBeatFight, BellListener, BellSource, BellTone, BeatTick, JudgeResult, bellActive, bellFlagsFromOff, bellOn } from '../core/BellBeat';
+import { SKILL_FEEL } from '../core/SkillFeel';
+import { FEEL_TABLE } from '../core/HitFeel';
+import type { ResolvedSkill } from '../core/types';
+import type { BellDifficulty } from '../core/BellBeat';
+import { dgxRun } from './dungeonplus';
+import * as BFX from './bossfx';
+import * as M from './models';
+import { fx, live } from './vfx';
+
+// ---------------------------------------------------------------- 开关（模块加载即读：首领大脑建出来之前就要定）
+const OFF_LIST = (() => {
+  try {
+    const q = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('off') ?? '' : '';
+    const ls = typeof localStorage !== 'undefined' ? localStorage.getItem('darkrock_cine_off') ?? '' : '';
+    return `${q},${ls}`;
+  } catch { return ''; }
+})();
+bellFlagsFromOff(OFF_LIST);
+
+let CX!: Ctx;
+let fight: BellBeatFight | null = null;
+let lastT = 0;
+const GOLD = 0xffd060, GOLD2 = 0xfff0b0;
+
+// ---------------------------------------------------------------- 钟声（合成）
+/** 音色：基频（Hz）+ 泛音比（钟的非整数泛音） */
+const TONES: Record<BellTone, { f: number; partials: number[] }> = {
+  bronze: { f: 392, partials: [1, 2.0, 2.76, 5.4] },
+  deep: { f: 196, partials: [1, 2.0, 2.4, 3.0, 4.2] },
+  cracked: { f: 330, partials: [1, 2.13, 2.9, 4.7] },
+  silver: { f: 659, partials: [1, 2.0, 3.0, 5.4] },
+  tide: { f: 294, partials: [1, 2.0, 2.76, 5.4] },
+  ember: { f: 262, partials: [1, 2.0, 2.76, 4.1] },
+};
+function bell(tone: BellTone, gain: number, dur: number, pitch = 1) {
+  if (!bellOn('sfx') || !CX?.audio) return;
+  const t = TONES[tone] ?? TONES.bronze;
+  t.partials.forEach((m, i) => CX.audio.extTone({ f: t.f * pitch * m, dur: dur / (1 + i * 0.6), gain: gain / (1 + i * 0.9), type: 'sine', a: 0.003 }));
+}
+const toneOf = (s: BellSource | null): BellTone => s?.clock.table.tone ?? 'bronze';
+
+// ---------------------------------------------------------------- HUD（底部钟铃时间轴 + 回响 5 格 + PERFECT）
+const HORIZON = 2.4;   // 时间轴向前看几秒
+let hud: { root: HTMLDivElement; track: HTMLDivElement; marks: HTMLDivElement[]; cells: HTMLDivElement[]; btn: HTMLDivElement; perfect: HTMLDivElement; info: HTMLDivElement } | null = null;
+function buildHud() {
+  if (hud || !bellOn('hud') || typeof document === 'undefined') return;
+  const css = document.createElement('style');
+  css.textContent = `
+#bell-hud{position:fixed;left:50%;bottom:calc(96px + var(--sab,0px));transform:translateX(-50%) scale(var(--ui,1));transform-origin:bottom center;z-index:6;pointer-events:none;display:none;width:440px;font-family:inherit}
+#bell-hud .bh-track{position:relative;height:26px;border-radius:13px;background:linear-gradient(90deg,rgba(40,28,10,.75),rgba(20,14,6,.45));border:1px solid rgba(255,208,96,.35);overflow:hidden}
+#bell-hud .bh-judge{position:absolute;left:16%;top:2px;bottom:2px;width:4px;margin-left:-2px;border-radius:2px;background:#ffd060;box-shadow:0 0 8px #ffb020}
+#bell-hud .bh-win{position:absolute;left:16%;top:0;bottom:0;background:rgba(255,208,96,.16);transform:translateX(-50%)}
+#bell-hud .bh-m{position:absolute;top:50%;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50% 50% 40% 40%;background:#c8a050;box-shadow:0 0 4px #ffb020;opacity:.9}
+#bell-hud .bh-m.ac{width:16px;height:16px;margin:-8px 0 0 -8px;background:#ffd878;box-shadow:0 0 10px #ffc040}
+#bell-hud .bh-m.hit{background:#fff6d0;box-shadow:0 0 14px #fff}
+#bell-hud .bh-row{display:flex;align-items:center;justify-content:center;gap:6px;margin-bottom:5px}
+#bell-hud .bh-c{width:16px;height:16px;transform:rotate(45deg);border:1px solid rgba(255,208,96,.6);background:rgba(30,20,8,.6)}
+#bell-hud .bh-c.on{background:#ffd060;box-shadow:0 0 8px #ffb020}
+#bell-hud.full .bh-c.on{animation:bhpulse .6s infinite alternate}
+#bell-hud .bh-btn{margin-left:8px;padding:1px 8px;border-radius:9px;font-size:12px;color:#2a1a04;background:#ffd060;display:none;pointer-events:auto;cursor:pointer;box-shadow:0 0 10px #ffb020}
+#bell-hud.full .bh-btn{display:block}
+#bell-hud .bh-info{position:absolute;right:8px;top:4px;font-size:11px;color:rgba(255,230,170,.75)}
+#bell-perfect{position:fixed;left:50%;top:34%;transform:translate(-50%,-50%);z-index:7;pointer-events:none;font-size:44px;font-weight:900;letter-spacing:4px;color:#ffe48a;text-shadow:0 0 12px #ffb020,0 2px 0 #7a4a00;opacity:0}
+#bell-perfect small{display:block;text-align:center;font-size:14px;letter-spacing:1px;color:#fff0c0}
+#bell-perfect.go{animation:bhperf .75s ease-out}
+@keyframes bhpulse{from{filter:brightness(1)}to{filter:brightness(1.8)}}
+@keyframes bhperf{0%{opacity:0;transform:translate(-50%,-50%) scale(1.6)}15%{opacity:1;transform:translate(-50%,-50%) scale(1)}70%{opacity:1}100%{opacity:0;transform:translate(-50%,-60%) scale(1.05)}}
+html.phone #bell-hud{width:300px;bottom:calc(150px + var(--sab,0px))}
+html.phone #bell-perfect{font-size:30px}`;
+  document.head.appendChild(css);
+  const root = document.createElement('div'); root.id = 'bell-hud';
+  const row = document.createElement('div'); row.className = 'bh-row';
+  const cells = Array.from({ length: BELL_RULES.echoMax }, () => { const c = document.createElement('div'); c.className = 'bh-c'; row.appendChild(c); return c; });
+  const btn = document.createElement('div'); btn.className = 'bh-btn'; btn.textContent = 'V · 钟鸣爆发';
+  btn.addEventListener('pointerdown', e => { e.stopPropagation(); e.preventDefault(); bellBurstKey(); });
+  row.appendChild(btn);
+  const track = document.createElement('div'); track.className = 'bh-track';
+  const win = document.createElement('div'); win.className = 'bh-win'; track.appendChild(win);
+  const judge = document.createElement('div'); judge.className = 'bh-judge'; track.appendChild(judge);
+  const marks = Array.from({ length: 16 }, () => { const m = document.createElement('div'); m.className = 'bh-m'; m.style.display = 'none'; track.appendChild(m); return m; });
+  const info = document.createElement('div'); info.className = 'bh-info'; track.appendChild(info);
+  root.append(row, track);
+  const perfect = document.createElement('div'); perfect.id = 'bell-perfect';
+  document.body.append(root, perfect);
+  hud = { root, track, marks, cells, btn, perfect, info };
+}
+function hudFrame(src: BellSource | null) {
+  if (!hud) return;
+  if (!src || !fight) { hud.root.style.display = 'none'; return; }
+  hud.root.style.display = 'block';
+  const c = src.clock, t = c.t, W = hud.track.clientWidth || 440, J = 0.16;
+  const winPx = (fight.windowMs / 1000) / HORIZON * W * (1 - J);
+  (hud.track.children[0] as HTMLDivElement).style.width = `${Math.max(4, winPx)}px`;
+  const beats = c.beats(t - 0.25, t + HORIZON);
+  hud.marks.forEach((m, i) => {
+    const b = beats[i];
+    if (!b) { m.style.display = 'none'; return; }
+    const x = J + (b.time - t) / HORIZON * (1 - J);
+    m.style.display = x < -0.02 || x > 1.02 ? 'none' : 'block';
+    m.style.left = `${(x * 100).toFixed(2)}%`;
+    m.className = `bh-m${b.accent ? ' ac' : ''}${Math.abs(b.time - t) * 1000 <= fight!.windowMs / 2 ? ' hit' : ''}`;
+  });
+  hud.cells.forEach((cell, i) => cell.classList.toggle('on', i < fight!.echo));
+  hud.root.classList.toggle('full', fight.burstReady);
+  hud.cells.forEach(cell => cell.style.display = bellOn('burst') ? '' : 'none');
+  const info = `${c.bpm} BPM`;
+  if (hud.info.textContent !== info) hud.info.textContent = info;
+}
+function showPerfect(sub: string) {
+  if (!hud) return;
+  const el = hud.perfect;
+  el.innerHTML = `PERFECT<small>${sub}</small>`;
+  el.classList.remove('go'); void el.offsetWidth; el.classList.add('go');
+}
+function hideHud() { if (hud) hud.root.style.display = 'none'; if (ring) { ring.outer.visible = false; ring.inner.visible = false; } }
+
+// ---------------------------------------------------------------- 地面金环收缩
+let ring: { outer: THREE.Mesh; inner: THREE.Mesh } | null = null;
+function ringFrame(src: BellSource | null) {
+  if (!bellOn('ring') || !src || !CX.player) { if (ring) { ring.outer.visible = false; ring.inner.visible = false; } return; }
+  if (!ring) {
+    const outer = M.makeRing(GOLD, 0.7), inner = M.makeRing(GOLD2, 0.35);
+    outer.renderOrder = inner.renderOrder = 5;
+    CX.scene.add(outer, inner); ring = { outer, inner };
+  }
+  const c = src.clock, t = c.t, nb = c.nextBeat(t), p = c.period;
+  const k = Math.min(1, Math.max(0, (nb - t) / p));
+  const near = Math.min(Math.abs(c.prevBeat(t) - t), nb - t) * 1000 <= (fight?.windowMs ?? 200) / 2;
+  const R0 = 0.95, R1 = 3.0;
+  const pp = CX.player.pos;
+  ring.outer.visible = ring.inner.visible = true;
+  ring.outer.position.set(pp.x, pp.y + 0.07, pp.z); ring.inner.position.set(pp.x, pp.y + 0.06, pp.z);
+  ring.outer.scale.setScalar(R0 + (R1 - R0) * k); ring.inner.scale.setScalar(R0);
+  const om = ring.outer.material as THREE.MeshBasicMaterial, im = ring.inner.material as THREE.MeshBasicMaterial;
+  om.opacity = near ? 1 : 0.25 + 0.55 * (1 - k);
+  im.opacity = near ? 0.9 : 0.3;
+}
+
+// ---------------------------------------------------------------- 演出
+function goldBurstAt(p: { x: number; z: number }, r: number) {
+  if (!bellOn('fx')) return;
+  BFX.shockwave(p, r, GOLD, 0.45, 0.14);
+  BFX.shockwave(p, r * 0.6, GOLD2, 0.3, 0.2);
+  fx('spark', { x: p.x, y: 0.8, z: p.z }, { count: 22, color: GOLD2, color2: GOLD, speed: 6, up: 1.2, gravity: 6, drag: 1.5, life: 0.45, size: 0.3, sizeEnd: 0.05 });
+}
+/** 金钟虚影：程序车削钟形（不加资源），自上而下压落、放大、淡出 */
+let bellGeo: THREE.LatheGeometry | null = null;
+function bellGhost(p: { x: number; z: number }, y0: number) {
+  if (!bellOn('fx')) return;
+  if (!bellGeo) {
+    const pts = [[0.05, 2.2], [0.55, 2.15], [0.8, 1.95], [0.9, 1.5], [1.0, 0.9], [1.25, 0.35], [1.55, 0.05], [1.6, 0]].map(([x, y]) => new THREE.Vector2(x, y));
+    bellGeo = new THREE.LatheGeometry(pts, 40);
+  }
+  const mat = new THREE.MeshBasicMaterial({ color: GOLD, transparent: true, opacity: 0.0, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, toneMapped: false });
+  const m = new THREE.Mesh(bellGeo, mat);
+  (mat as THREE.Material).userData.outlineParameters = { visible: false };
+  m.renderOrder = 6;
+  m.position.set(p.x, y0 + 5, p.z);
+  live(m, 1.3, k => {
+    const drop = Math.min(1, k / 0.25), e = 1 - Math.pow(1 - drop, 3);
+    m.position.y = y0 + 5 - 4.2 * e;
+    m.scale.setScalar(1.6 + 1.4 * k);
+    m.rotation.y += 0.02;
+    mat.opacity = (k < 0.25 ? k / 0.25 : 1 - (k - 0.25) / 0.75) * 0.55;
+  });
+}
+
+// ---------------------------------------------------------------- 难度（脚本首领登记时自带；BossBrain 首领按当前副本补）
+function webDiff(): BellDifficulty { return (dgxRun()?.diff as BellDifficulty | undefined) ?? 'normal'; }
+
+const listener: BellListener = {
+  onBeat: (b: BeatTick, src) => { if (b.accent) bell(toneOf(src), 0.035, 1.4); else bell(toneOf(src), 0.012, 0.35, 2); },
+  onPerfect: (r: JudgeResult, echo, src) => {
+    const sub = bellOn('burst') ? `回响 ${echo}/${BELL_RULES.echoMax}` : (r.kind === 'dodge' ? '拍点翻滚' : '拍点重击');
+    if (bellOn('hud')) showPerfect(sub);
+    bell(toneOf(src), 0.12, 1.6, 1.5);
+    const pp = r.kind === 'heavy' ? src.unit.getPos() : CX.player.getPos();
+    goldBurstAt(pp, r.kind === 'heavy' ? 4.5 : 3.2);
+    if (bellOn('feel')) {
+      // 打击感放大：顿帧 ×1.5、震屏 ×1.6。重击按 heavy 基准；翻滚没有命中，顿帧按普攻命中（40ms）、震屏按暴击基准
+      const heavy = r.kind === 'heavy';
+      const stop = (heavy ? FEEL_TABLE.heavy.stop : FEEL_TABLE.hit.stop) * BELL_RULES.perfectStopMul;
+      const shake = (heavy ? FEEL_TABLE.heavy.shake : FEEL_TABLE.crit.shake) * BELL_RULES.perfectShakeMul;
+      const dir = heavy ? { x: pp.x - CX.player.pos.x, z: pp.z - CX.player.pos.z } : undefined;
+      CX.feel.emitRaw(stop, shake, 0.08, dir, heavy ? 'heavy' : 'hit');
+    }
+  },
+  onEchoFull: src => { bell(toneOf(src), 0.1, 2.2, 0.75); CX.toast('回响已满：按 V 释放「钟鸣爆发」', '#ffd060'); },
+  onBurst: (center, radius, src) => {
+    bell(toneOf(src), 0.32, 3.2, 0.5); bell('deep', 0.2, 3.6, 0.5);
+    const y = CX.player?.pos.y ?? 0;
+    bellGhost(center, y);
+    if (bellOn('fx')) {
+      BFX.shockwave(center, radius, GOLD, 0.6, 0.12);
+      window.setTimeout(() => BFX.shockwave(center, radius * 1.25, GOLD2, 0.7, 0.08), 160);
+      window.setTimeout(() => BFX.shockwave(center, radius * 0.7, GOLD, 0.5, 0.2), 320);
+      BFX.pillar(center, 1.6, 10, GOLD, 0.9);
+      fx('star', { x: center.x, y: 1.2, z: center.z }, { count: 1, color: 0xffffff, color2: GOLD, speed: 0, up: 0, life: 0.3, size: 6, sizeEnd: 1 });
+      fx('spark', { x: center.x, y: 0.6, z: center.z }, { count: 60, color: GOLD2, color2: GOLD, radius: 1, speed: 10, up: 1.5, gravity: 5, drag: 1.2, life: 0.8, size: 0.35, sizeEnd: 0.05 });
+    }
+    CX.feel.emit('ultimate', 1.2);
+  },
+  onExecStart: (u, sec) => {
+    CX.yell(`钟鸣处决！${sec} 秒内首领受到伤害 +${Math.round(BELL_RULES.execVuln * 100)}%`, '#ffd060', sec);
+    const p = u.getPos(); goldBurstAt(p, 5);
+  },
+};
+
+// ---------------------------------------------------------------- 对外
+export function bindBellBeat(c: Ctx) {
+  CX = c;
+  if (!BELL.on) return;
+  buildHud();
+  loadSkillFeelFromEnv();
+  (window as unknown as { __bellbeat?: unknown }).__bellbeat = {
+    flags: BELL, get fight() { return fight; }, get stats() { return fight?.stats ?? null; },
+    loadSkillFeel: (json: unknown) => SKILL_FEEL.load(json), skillFeel: SKILL_FEEL,
+  };
+}
+
+/** 主循环每帧（在 updateRaid / updateEnemies 之后）：挑当前首领钟、推 HUD / 金环 / 拍点音效 */
+export function bellTick(dt: number) {
+  if (!BELL.on || !CX?.started || !CX.player) return;
+  const src = bellActive();
+  if (!src) { if (fight) fight = null; hideHud(); return; }
+  if (!fight || fight.src !== src) {
+    if (src.diff === undefined) src.diff = webDiff();
+    fight = new BellBeatFight(src, listener); lastT = src.clock.t;
+  }
+  const t = src.clock.t;
+  if (t < lastT) lastT = t;
+  const crossed = t > lastT ? src.clock.beats(lastT + 1e-9, t) : [];
+  lastT = t;
+  fight.update(dt, crossed);
+  hudFrame(src); ringFrame(src);
+}
+
+/** 翻滚成功开始时（main.ts tryDodge） */
+export function bellOnDodge() { if (BELL.on && fight) fight.judge('dodge'); }
+
+/**
+ * 技能命中结算后（casting.ts applyHits）：
+ *  1) 外部技能手感表有这个技能 → 按表给顿帧 / 震屏（缺字段回退现有值）；
+ *  2) 重击（技能 1~4 / 大招，表里可用 heavy 改）命中首领 → 送完美判定（窗口可被表里 perfectWindowMs 覆盖）。
+ */
+export function bellOnHit(s: ResolvedSkill, hits: Enemy[], dir?: { x: number; z: number }) {
+  if (!BELL.on) return;
+  const ext = SKILL_FEEL.get(s.baseId);
+  if (ext && (ext.hitstopMs !== undefined || ext.shake !== undefined)) {
+    const f = SKILL_FEEL.resolve(s);
+    CX.feel.emitRaw(f.hitstopMs / 1000, f.shake, 0.08, dir);
+  }
+  if (!fight || !hits.some(h => h.isBoss || (h as unknown) === fight!.src.unit)) return;
+  const f = SKILL_FEEL.resolve(s);
+  if (!f.heavy) return;
+  fight.judge('heavy', f.perfectWindowMs ?? undefined);
+}
+
+/** 外部技能手感表的击退距离（没有表 = 原技能效果里的值，行为不变） */
+export function skillFeelKnockback(s: ResolvedSkill, orig: number | undefined): number {
+  const ext = BELL.on ? SKILL_FEEL.get(s.baseId) : undefined;
+  return ext?.knockback ?? orig ?? 0;
+}
+
+/** V 键 / 回响格上的按钮 */
+export function bellBurstKey(): boolean {
+  if (!BELL.on || !fight || !CX.player?.alive) return false;
+  if (!bellOn('burst')) return false;
+  if (!fight.burstReady) { CX.toast(`回响 ${fight.echo}/${BELL_RULES.echoMax}：在钟声拍点上翻滚或重击命中首领来积累`, '#d8c090'); return false; }
+  return fight.burst(CX.player.getPos(), CX.enemies as unknown as Iterable<import('../core/Combat').CombatUnit>);
+}
+
+/** 外部技能手感 JSON：?skillfeel=<网址>（同源 JSON）或 localStorage darkrock_skillfeel（JSON 文本）；?off=skillfeel 不读 */
+function loadSkillFeelFromEnv() {
+  if (!bellOn('skillfeel')) return;
+  try {
+    const ls = localStorage.getItem('darkrock_skillfeel');
+    if (ls) { const r = SKILL_FEEL.load(ls); console.info('[skillfeel] localStorage', r); }
+    const url = new URLSearchParams(location.search).get('skillfeel');
+    if (url) fetch(url).then(r => r.text()).then(t => console.info('[skillfeel]', url, SKILL_FEEL.load(t))).catch(e => console.warn('[skillfeel] 读取失败', e));
+  } catch { /* 没有 localStorage / location：用回退值 */ }
+}
