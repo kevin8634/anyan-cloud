@@ -8,7 +8,7 @@ import { classExtCanCast, classExtCast, classExtHits, classExtFx, classExtHasFx,
 // 从 main.ts 拆出（tools/split-main.cjs）：引用 main 的状态都走上下文 CX（惰性 getter），在 main 原位置调用 bindCasting(C) 初始化
 import { resBeforeCast, resAfterCast, res } from './reshud';
 import { resFreeUlt } from '../core/Resource';
-import { bellOnHit, skillFeelKnockback } from './bellbeat';   // 11-25 钟鸣节拍：重击命中判定 + 外部技能手感表（?off=bellbeat / ?off=skillfeel）
+import { bellOnHit, bellHeavyScope, skillFeelKnockback } from './bellbeat';   // 11-25 钟鸣节拍：重击命中判定 + 外部技能手感表（?off=bellbeat / ?off=skillfeel）
 import * as THREE from 'three';
 import { VFXTEX } from './vfxtex.gen';   // 11-07 天神下凡贴图
 import { withZoneStyle } from './zonestorm';   // v1.2.83
@@ -497,7 +497,7 @@ export function applyHits(s: ResolvedSkill, hits: Enemy[], center?: Pos) {   // 
   const live = hits.filter(h => h.alive);
   if (!live.length && !s.effects.some(e => e.type === 'reflect' || (center && e.type === 'groundZone'))) return;   // 盾墙：身边没有敌人也要给自己加增益；v1.2.73 目标点区域（暴风雪）没打到人也铺下
   CX.castStat.hits = 0; CX.castStat.crit = false;
-  { const t0 = performance.now(); CX.fx.applySkill(s, CX.player, live, center); perfMark('skill:' + s.baseId + 'x' + live.length, t0, 12); }   // 11-19 C21 stutterlog：技能结算（伤害 + 命中特效）CPU 耗时
+  { const t0 = performance.now(); bellHeavyScope(s, live, () => CX.fx.applySkill(s, CX.player, live, center)); perfMark('skill:' + s.baseId + 'x' + live.length, t0, 12); }   // 11-19 C21 stutterlog：技能结算（伤害 + 命中特效）CPU 耗时；11-25 完美重击打首领 +15%（bellHeavyScope，?off=bellheavy 关）
   // 顿帧：暴击（任何技能）或近战命中，每次施法只顿一次；重击/终极已在释放时触发
   if (CX.castStat.hits) {
     const melee = !s.tags.includes('spell') && !s.tags.includes('ranged') && s.shape !== 'projectile';

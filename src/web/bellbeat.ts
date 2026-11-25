@@ -265,6 +265,24 @@ export function bellOnHit(s: ResolvedSkill, hits: Enemy[], dir?: { x: number; z:
   fight.judge('heavy', f.perfectWindowMs ?? undefined);
 }
 
+/**
+ * 11-25 完美重击伤害 +BELL_RULES.perfectHeavyDmg（?off=bellheavy 关）：结算前看这一下重击是否落在窗口内（无副作用，
+ * 结算后 bellOnHit 照旧判定），是就在这次结算期间给 fx.preDeal 外面临时串一层：只放大玩家打首领（当前节拍源 / isBoss）的伤害。
+ */
+export function bellHeavyScope<T>(s: ResolvedSkill, targets: Enemy[], run: () => T): T {
+  if (!BELL.on || !fight || !bellOn('heavy') || !targets.some(h => h.isBoss || (h as unknown) === fight!.src.unit)) return run();
+  const f = SKILL_FEEL.resolve(s);
+  if (!f.heavy) return run();
+  const mul = fight.heavyDamageMul(f.perfectWindowMs ?? undefined);
+  if (mul === 1) return run();
+  const fxs = CX.fx, prev = fxs.preDeal, P = CX.player, boss = fight.src.unit;
+  fxs.preDeal = (t, amt, el, src, crit, tick) => {
+    const a = prev ? prev(t, amt, el, src, crit, tick) : amt;
+    return src === (P as unknown) && !tick && (t === boss || (t as unknown as Enemy).isBoss) ? a * mul : a;
+  };
+  try { return run(); } finally { fxs.preDeal = prev; }
+}
+
 /** 外部技能手感表的击退距离（没有表 = 原技能效果里的值，行为不变） */
 export function skillFeelKnockback(s: ResolvedSkill, orig: number | undefined): number {
   const ext = BELL.on ? SKILL_FEEL.get(s.baseId) : undefined;

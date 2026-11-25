@@ -14,15 +14,16 @@
 //   bellsfx    只关钟声音效
 //   bellfx     只关完美金色冲击波与爆发演出（金钟虚影 + 冲击波）
 //   skillfeel  只关外部技能手感 JSON 读取层（core/SkillFeel.ts）
+//   bellheavy  只关「完美重击本身伤害加成」（11-25 数值：+15%，BELL_RULES.perfectHeavyDmg；处决窗口 +30% 不受影响）
 import type { CombatUnit, Pos } from './Combat';
 
 // ---------------------------------------------------------------- 开关
-export interface BellFlags { on: boolean; quant: boolean; judge: boolean; burst: boolean; feel: boolean; hud: boolean; ring: boolean; sfx: boolean; fx: boolean; skillfeel: boolean }
+export interface BellFlags { on: boolean; quant: boolean; judge: boolean; burst: boolean; feel: boolean; hud: boolean; ring: boolean; sfx: boolean; fx: boolean; skillfeel: boolean; heavy: boolean }
 export const BELL_SUBFLAGS: Record<Exclude<keyof BellFlags, 'on' | 'judge'>, string> = {
-  quant: 'bellquant', burst: 'bellburst', feel: 'bellfeel', hud: 'bellhud', ring: 'bellring', sfx: 'bellsfx', fx: 'bellfx', skillfeel: 'skillfeel',
+  quant: 'bellquant', burst: 'bellburst', feel: 'bellfeel', hud: 'bellhud', ring: 'bellring', sfx: 'bellsfx', fx: 'bellfx', skillfeel: 'skillfeel', heavy: 'bellheavy',
 };
 /** 全局开关（默认全开；命令行模拟 / 表现层按需改） */
-export const BELL: BellFlags = { on: true, quant: true, judge: true, burst: true, feel: true, hud: true, ring: true, sfx: true, fx: true, skillfeel: true };
+export const BELL: BellFlags = { on: true, quant: true, judge: true, burst: true, feel: true, hud: true, ring: true, sfx: true, fx: true, skillfeel: true, heavy: true };
 /** 按 ?off= 列表设开关：含 bellbeat → 全关；其余按子开关名逐项关 */
 export function bellFlagsFromOff(off: string | string[]) {
   const list = (Array.isArray(off) ? off : off.split(',')).map(s => s.trim().toLowerCase()).filter(Boolean);
@@ -43,6 +44,7 @@ export const BELL_RULES = {
   burstStun: 2,           // 范围内非免控单位眩晕（秒）
   execSec: 3,             // 首领处决窗口（秒）：首领被钟声震住，不出招、不近战
   execVuln: 0.3,          // 处决窗口受伤加成（+30%，走 StatusSet vuln，和恐惧易伤取高）
+  perfectHeavyDmg: 0.15,  // 完美重击（拍点窗口内的重击命中首领）本身伤害 +15%：只乘这一下对首领的伤害，在易伤之前乘（和处决 +30% 叠乘）；?off=bellheavy 关
   quantTol: 0.15,         // 出招量化：前摇 / 读条伸缩与等待都不超过原节奏的 ±15%
   perfectStopMul: 1.5,    // 完美命中：顿帧 ×1.5
   perfectShakeMul: 1.6,   // 完美命中：震屏 ×1.6
@@ -259,6 +261,15 @@ export class BellBeatFight {
     }
     this.listener.onPerfect?.(r, this.echo, this.src);
     return r;
+  }
+
+  /**
+   * 完美重击伤害倍率（无副作用，不计判定 / 不叠层）：现在出手的重击落在窗口内 → 1 + perfectHeavyDmg，否则 1。
+   * 表现层 / 模拟在结算这一下伤害前调用，结算后照旧 judge('heavy')（同一帧同一时刻，结果一致）。
+   */
+  heavyDamageMul(windowMs?: number): number {
+    if (!bellOn('judge') || !bellOn('heavy')) return 1;
+    return judgeAt(this.clock, this.clock.t, windowMs ?? this.windowMs, 'heavy').perfect ? 1 + BELL_RULES.perfectHeavyDmg : 1;
   }
 
   /**

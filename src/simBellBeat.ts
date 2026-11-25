@@ -95,7 +95,8 @@ function fight(def: BossDef, bossHp: number, mode: Mode, seed: number, diff: Bel
       if (heavyCd <= 0 && heavyAt === null) {
         heavyAt = (mode === 'rhythm' || mode === 'farm') && f ? t + (f.clock.nextBeat(ct) - ct) + gauss(0.05) : t;
       }
-      if (heavyAt !== null && t >= heavyAt) { fx.dealDamage(b, base * 3.5, 'physical', p); f?.judge('heavy'); heavyCd = 5; heavyAt = null; }
+      if (heavyAt !== null && t >= heavyAt) { fx.dealDamage(b, base * 3.5 * (f?.heavyDamageMul() ?? 1), 'physical', p);   // 完美重击 +perfectHeavyDmg（?off=bellheavy / BELL_OFF=bellheavy 关）
+        f?.judge('heavy'); heavyCd = 5; heavyAt = null; }
     }
     // ---- 回响满了立刻爆发（随手打法也会按：系统提示了）
     if (f) {
@@ -112,6 +113,8 @@ function fight(def: BossDef, bossHp: number, mode: Mode, seed: number, diff: Bel
 
 // 敏感度：--vuln=0.6 改处决窗口受伤加成（默认 0.3）
 { const a = process.argv.find(x => x.startsWith('--vuln=')); if (a) { BELL_RULES.execVuln = +a.slice(7); console.log(`（敏感度：处决窗口受伤加成改为 +${BELL_RULES.execVuln * 100}%）`); } }
+// 敏感度：--heavy=0.2 改完美重击伤害加成（默认 0.15）；BELL_OFF=bellheavy 关掉
+{ const a = process.argv.find(x => x.startsWith('--heavy=')); if (a) BELL_RULES.perfectHeavyDmg = +a.slice(8); console.log(`（完美重击伤害 ${BELL.heavy ? '+' + Math.round(BELL_RULES.perfectHeavyDmg * 100) + '%' : '关（bellheavy）'}，处决窗口 +${Math.round(BELL_RULES.execVuln * 100)}%）`); }
 const ONLY1 = process.argv.includes('--fights');
 // ---------------------------------------------------------------- 1. 一对一首领战
 const SEEDS = Array.from({ length: 10 }, (_, i) => i + 1);
@@ -211,6 +214,10 @@ console.log('\n== 3. 判定 / 回响 / 爆发 ==');
   check(boss.status.isStunned && Math.abs(boss.status.vuln - BELL_RULES.execVuln) < 1e-9, `首领（免控）进入 ${BELL_RULES.execSec} 秒处决窗口：眩晕 + 受伤 +${BELL_RULES.execVuln * 100}%`);
   boss.status.tick(BELL_RULES.execSec + 0.01);
   check(!boss.status.isStunned && boss.status.vuln === 0, '处决窗口结束');
+  { const fM = new BellBeatFight({ ...fN.src, diff: 'normal' });
+    c.t = 10.05; check(Math.abs(fM.heavyDamageMul() - (1 + BELL_RULES.perfectHeavyDmg)) < 1e-9, `完美重击（拍后 50ms）伤害 ×${(1 + BELL_RULES.perfectHeavyDmg).toFixed(2)}`);
+    c.t = 10.3; check(fM.heavyDamageMul() === 1, '落拍重击伤害 ×1');
+    BELL.heavy = false; c.t = 11.0; check(fM.heavyDamageMul() === 1 && fM.judge('heavy')!.perfect, '?off=bellheavy：仍判定完美 / 叠回响，但不加伤'); BELL.heavy = true; }
   BELL.burst = false; const fx2 = new BellBeatFight(fN.src); c.t = 9; fx2.judge('dodge'); check(fx2.echo === 0 && fx2.stats.perfect === 1, '?off=bellburst：仍判定完美，但不叠回响、不能爆发');
   BELL.burst = true;
 }
