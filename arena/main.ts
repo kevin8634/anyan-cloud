@@ -1,0 +1,559 @@
+// ========== 节拍训练场（11-25）：独立单 HTML，双击浏览器打开，测打击感与钟鸣节拍 ==========
+// 规则全部复用游戏真实代码（不另写一套）：
+//   core/BellBeat（节拍时钟 / 出招量化 / 判定 / 回响 / 爆发 / 处决）、core/BossBrain（首领 AI + 出招对齐拍点）、core/Dodge（翻滚）、
+//   core/HitFeel（顿帧 / 震屏）、core/SkillFeel（技能手感 JSON 读取层）、core/Combat（伤害结算 / 状态）、data/bell_beats（44 条节拍表）。
+// 画面只用 three.js 程序几何（胶囊玩家、方块 / 大胶囊首领、地面网格），不读游戏美术包；表现层（HUD / 金环 / 冲击波 / 钟声 / 顿帧 / 震屏）
+// 按 src/web/bellbeat.ts 移植——那个文件依赖游戏的 Ctx / bossfx / vfx / models，不能直接打进来，这里用同样的 CSS、数值和时序重画。
+// 不 import src/dlc：资料片首领只读 bell_beats 表（按名字登记），机制用训练场通用 4 招。
+// URL：?boss=<表 key 或名字>&diff=normal|heroic|200|150&bpm=<倍率>&off=<同游戏的 ?off= 开关>
+import * as THREE from 'three';
+import { BELL, BELL_RULES, BeatClock, BeatTick, BellBeatFight, BellBeatTable, BellDifficulty, BellListener, BellSource, BellTone, JudgeResult, bellActive, bellClearAll, bellFlagsFromOff, bellOn, judgeAt } from '../src/core/BellBeat';
+import { BossBrain, BossDef, BossIntent } from '../src/core/BossBrain';
+import { CombatUnit, CombatWorld, EffectSystem, Faction, Pos, StatusSet } from '../src/core/Combat';
+import { DodgeRoll } from '../src/core/Dodge';
+import { FEEL_TABLE, HitFeel } from '../src/core/HitFeel';
+import { SKILL_FEEL, ResolvedFeel } from '../src/core/SkillFeel';
+import type { Element, ResolvedSkill, SkillDef } from '../src/core/types';
+import { BELL_BEATS, RAID_BELL_BEATS } from '../src/data/bell_beats';
+import { SKILLS } from '../src/data/warrior';
+import { BOSS_GROK, BOSS_GROK_HP } from '../src/data/dungeon_darkrock';
+import { BOSS_ROTROOT, BOSS_ROTROOT_HP } from '../src/data/dungeon_swamp';
+import { WORLD_BOSSES } from '../src/data/world_bosses';
+
+const Q = new URLSearchParams(location.search);
+bellFlagsFromOff(Q.get('off') ?? '');
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+
+// ---------------------------------------------------------------- 首领清单（44 条节拍表）
+interface BossEntry { key: string; label: string; table: BellBeatTable; def: BossDef | null; hp: number; group: 'brain' | 'raid' }
+const REAL: Record<string, { def: BossDef; hp: number }> = { [BOSS_GROK.name]: { def: BOSS_GROK, hp: BOSS_GROK_HP }, [BOSS_ROTROOT.name]: { def: BOSS_ROTROOT, hp: BOSS_ROTROOT_HP } };
+for (const w of Object.values(WORLD_BOSSES)) REAL[w.boss.name] = { def: w.boss, hp: w.mob.hp };
+const RAID_NAMES: Record<string, string> = { gorak: '熔心王座·戈拉克', twins: '熔心王座·双子', samur: '熔心王座·萨穆尔', priest: '熔心王座·祭司', valkaz: '熔心王座·瓦尔卡兹', keeper: '永霜墓穴·守墓人', vesra: '永霜墓穴·维丝拉', wyrm: '永霜墓穴·冰龙', knights: '永霜墓穴·骑士团', ithran: '永霜墓穴·伊瑟兰', kasra: '沙葬王陵·卡斯拉', rashid: '沙葬王陵·拉希德', setekh: '沙葬王陵·塞特赫', warden: '沙葬王陵·守陵者', trolls: '巨魔冰窟·巨魔', urga: '巨魔冰窟·乌尔加', holger: '巨魔冰窟·霍尔格', heart: '巨魔冰窟·冰心', overseer: '灰烬铸造厂·监工', golem: '灰烬铸造厂·魔像', master: '灰烬铸造厂·熔铸大师', statue: '灰烬铸造厂·雕像' };
+const BOSSES: BossEntry[] = [
+  ...Object.values(BELL_BEATS).map(t => ({ key: t.key, label: t.key, table: t, def: REAL[t.key]?.def ?? null, hp: REAL[t.key]?.hp ?? 6000, group: 'brain' as const })),
+  ...Object.values(RAID_BELL_BEATS).map(t => ({ key: t.key, label: `${RAID_NAMES[t.key] ?? t.key}（${t.key}）`, table: t, def: null, hp: 6000, group: 'raid' as const })),
+];
+/** 没有可用 BossDef（资料片 / 脚本首领）：训练场通用 4 招，阶段数 = 节拍表阶段数，机制间隔 = 4 拍 */
+function genericDef(e: BossEntry): BossDef {
+  const n = e.table.phases.length, p0 = 60 / e.table.phases[0].bpm;
+  const all = ['slam', 'nova', 'bolt', 'pool'];
+  return {
+    name: e.key, globalCooldown: Math.max(1.6, +(p0 * 4).toFixed(2)),
+    config: { aggroRange: 99, attackRange: 2.6, attackDamage: 30, attackInterval: 2, moveSpeed: 3.2, leashRange: 999, patrolRadius: 0 },
+    abilities: [
+      { id: 'slam', kind: 'groundSlam', name: '钟锤砸地', cooldown: 6, telegraph: 1.5, radius: 3, damage: 120, element: 'physical' },
+      { id: 'nova', kind: 'groundSlam', name: '钟声震荡', cooldown: 11, telegraph: 1.9, radius: 5.5, damage: 160, element: 'arcane', atSelf: true },
+      { id: 'bolt', kind: 'cast', name: '鸣钟读条', cooldown: 14, castTime: 2.4, damage: 200, element: 'shadow', lockout: 2 },
+      { id: 'pool', kind: 'poisonZone', name: '铜锈', cooldown: 13, radius: 2.6, duration: 6, dps: 20, element: 'nature', count: 2, spread: 5 },
+    ],
+    phases: Array.from({ length: n }, (_, i) => ({ name: `第 ${i + 1} 阶段`, hpBelow: i === 0 ? 1 : +(1 - i / n).toFixed(3), abilities: all.slice(0, Math.min(4, 2 + i)) })),
+  };
+}
+
+// ---------------------------------------------------------------- 可调参数（面板 / URL）
+const P = {
+  bossKey: '', diff: 'normal' as BellDifficulty, bpmMul: 1, heavyCd: 2, mute: false,
+  feelL: '', feelR: '',   // 左 / 右键套用的手感 id（空 = 技能自身 id）
+};
+{
+  const b = Q.get('boss'); const hit = b ? BOSSES.find(x => x.key === b || x.label === b || x.label.includes(b)) : null;
+  P.bossKey = (hit ?? BOSSES.find(x => x.key === '铸钟巨像') ?? BOSSES[0]).key;
+  const d = (Q.get('diff') ?? '').toLowerCase(); if (d === 'heroic' || d === 'hard' || d === '150' || d === 'epic' || d === 'nightmare') P.diff = 'heroic';
+  const m = parseFloat(Q.get('bpm') ?? ''); if (Number.isFinite(m) && m > 0) P.bpmMul = Math.min(2, Math.max(0.4, m));
+}
+
+// ---------------------------------------------------------------- 战斗单位
+class Unit implements CombatUnit {
+  status = new StatusSet(); hp: number; ccImmune: boolean; dmgTaken = 0; hitsTaken = 0;
+  onInterrupt?: () => boolean;
+  onDamaged?: (a: number, el: Element, src: CombatUnit | null, crit?: boolean, tick?: boolean) => void;
+  onImmune?: () => void;
+  constructor(public uid: string, public faction: Faction, public maxHp: number, public pos: Pos, boss = false) { this.hp = maxHp; this.ccImmune = boss; }
+  get alive() { return this.hp > 0; }
+  getPos() { return this.pos; }
+}
+
+// ---------------------------------------------------------------- three 场景
+const canvas = $<HTMLCanvasElement>('cv');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(2, devicePixelRatio));
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x14110d); scene.fog = new THREE.Fog(0x14110d, 30, 70);
+const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 200);
+scene.add(new THREE.HemisphereLight(0xfff0d8, 0x302418, 1.2));
+const sun = new THREE.DirectionalLight(0xffffff, 1.4); sun.position.set(8, 16, 6); scene.add(sun);
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(80, 80), new THREE.MeshLambertMaterial({ color: 0x2a241c }));
+ground.rotation.x = -Math.PI / 2; scene.add(ground);
+const grid = new THREE.GridHelper(80, 40, 0x6a5630, 0x3c3220); (grid.material as THREE.Material).transparent = true; (grid.material as THREE.Material).opacity = 0.6; grid.position.y = 0.01; scene.add(grid);
+const arenaRing = new THREE.Mesh(new THREE.RingGeometry(19.6, 20, 96), new THREE.MeshBasicMaterial({ color: 0x8a6a30 })); arenaRing.rotation.x = -Math.PI / 2; arenaRing.position.y = 0.02; scene.add(arenaRing);
+const ARENA_R = 19.5;
+
+const pMesh = new THREE.Group();
+{ const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.4, 1.0, 4, 12), new THREE.MeshLambertMaterial({ color: 0x4a8ad8 })); body.position.y = 0.9; pMesh.add(body);
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.5, 8), new THREE.MeshLambertMaterial({ color: 0xffd060 })); nose.rotation.x = Math.PI / 2; nose.position.set(0, 1.1, 0.5); pMesh.add(nose); }
+scene.add(pMesh);
+let bMesh: THREE.Group = new THREE.Group(); let bMat: THREE.MeshLambertMaterial;
+const TONE_COLOR: Record<BellTone, number> = { bronze: 0xa8743a, deep: 0x5a4a8a, cracked: 0x8a6a5a, silver: 0xa8b8c8, tide: 0x3a8a9a, ember: 0xc0502a };
+function buildBossMesh(e: BossEntry) {
+  scene.remove(bMesh);
+  bMesh = new THREE.Group();
+  bMat = new THREE.MeshLambertMaterial({ color: TONE_COLOR[e.table.tone ?? 'bronze'], emissive: 0x000000 });
+  const cap = e.table.source === 'hand';   // 手写（钟系）= 大胶囊；推导 = 方块
+  const body = cap ? new THREE.Mesh(new THREE.CapsuleGeometry(1.1, 1.8, 6, 16), bMat) : new THREE.Mesh(new THREE.BoxGeometry(2.2, 2.6, 2.2), bMat);
+  body.position.y = cap ? 2.0 : 1.3; bMesh.add(body);
+  const eye = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.25, 0.2), new THREE.MeshBasicMaterial({ color: 0xffd060 })); eye.position.set(0, cap ? 2.6 : 1.9, cap ? 1.05 : 1.12); bMesh.add(eye);
+  scene.add(bMesh);
+}
+
+// ---------------------------------------------------------------- 特效（按 web/bellbeat.ts 的 bossfx.shockwave / pillar / fx('spark') / bellGhost 移植）
+interface Live { obj: THREE.Object3D; t: number; dur: number; f: (k: number, dt: number) => void; real?: boolean }
+const lives: Live[] = [];
+function live(obj: THREE.Object3D, dur: number, f: (k: number, dt: number) => void) { scene.add(obj); lives.push({ obj, t: 0, dur, f }); }
+function ringMesh(r0: number, r1: number, color: number, op = 1) {
+  const m = new THREE.Mesh(new THREE.RingGeometry(r0, r1, 64), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: op, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }));
+  m.rotation.x = -Math.PI / 2; return m;
+}
+const GOLD = 0xffd060, GOLD2 = 0xfff0b0;
+function shockwave(p: Pos, r: number, color: number, life: number, width: number) {
+  const m = ringMesh(1 - width, 1, color); m.position.set(p.x, 0.08, p.z);
+  live(m, life, k => { const s = 0.2 + r * (1 - Math.pow(1 - k, 2)); m.scale.setScalar(s); (m.material as THREE.MeshBasicMaterial).opacity = 1 - k; });
+}
+function pillar(p: Pos, r: number, h: number, color: number, life: number) {
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 1.2, h, 24, 1, true), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.8, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }));
+  m.position.set(p.x, h / 2, p.z);
+  live(m, life, k => { m.scale.set(1 - 0.6 * k, 1, 1 - 0.6 * k); (m.material as THREE.MeshBasicMaterial).opacity = 0.8 * (1 - k); });
+}
+function sparks(p: { x: number; y: number; z: number }, n: number, speed: number, up: number, color: number, life: number, size = 0.3) {
+  const g = new THREE.BufferGeometry(), pos = new Float32Array(n * 3), vel: number[] = [];
+  for (let i = 0; i < n; i++) { pos.set([p.x, p.y, p.z], i * 3); const a = Math.random() * Math.PI * 2, s = speed * (0.4 + Math.random() * 0.6); vel.push(Math.cos(a) * s, up * (0.5 + Math.random()) * 3, Math.sin(a) * s); }
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const m = new THREE.Points(g, new THREE.PointsMaterial({ color, size, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+  live(m, life, (k, dt) => { for (let i = 0; i < n; i++) { vel[i * 3 + 1] -= 6 * dt; for (let j = 0; j < 3; j++) pos[i * 3 + j] += vel[i * 3 + j] * dt; } g.attributes.position.needsUpdate = true; (m.material as THREE.PointsMaterial).opacity = 1 - k; });
+}
+function goldBurstAt(p: Pos, r: number) {
+  if (!bellOn('fx')) return;
+  shockwave(p, r, GOLD, 0.45, 0.14); shockwave(p, r * 0.6, GOLD2, 0.3, 0.2);
+  sparks({ x: p.x, y: 0.8, z: p.z }, 22, 6, 1.2, GOLD2, 0.45);
+}
+let bellGeo: THREE.LatheGeometry | null = null;
+function bellGhost(p: Pos) {
+  if (!bellOn('fx')) return;
+  bellGeo ??= new THREE.LatheGeometry([[0.05, 2.2], [0.55, 2.15], [0.8, 1.95], [0.9, 1.5], [1.0, 0.9], [1.25, 0.35], [1.55, 0.05], [1.6, 0]].map(([x, y]) => new THREE.Vector2(x, y)), 40);
+  const mat = new THREE.MeshBasicMaterial({ color: GOLD, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending });
+  const m = new THREE.Mesh(bellGeo, mat); m.position.set(p.x, 5, p.z);
+  live(m, 1.3, k => { const e = 1 - Math.pow(1 - Math.min(1, k / 0.25), 3); m.position.y = 5 - 4.2 * e; m.scale.setScalar(1.6 + 1.4 * k); m.rotation.y += 0.02; mat.opacity = (k < 0.25 ? k / 0.25 : 1 - (k - 0.25) / 0.75) * 0.55; });
+}
+/** 命中范围示意（手感表 hitbox 改了能一眼看到） */
+function hitboxFlash(f: ResolvedFeel, at: Pos, face: Pos) {
+  const hb = f.hitbox, col = f.heavy ? 0xff9a40 : 0x80c0ff;
+  let m: THREE.Mesh;
+  if (hb.shape === 'cone') { const r = hb.radius ?? 3, a = THREE.MathUtils.degToRad(hb.angleDeg ?? 90); m = new THREE.Mesh(new THREE.CircleGeometry(r, 32, -a / 2, a), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide })); m.rotation.x = -Math.PI / 2; m.rotation.z = Math.atan2(face.z, face.x); }
+  else if (hb.shape === 'line' || hb.shape === 'box' || hb.shape === 'single' || hb.shape === 'projectile') { const L = hb.length ?? 2.5, W = hb.width ?? (hb.radius ? hb.radius * 2 : 1.2); m = new THREE.Mesh(new THREE.PlaneGeometry(W, L), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide })); m.geometry.translate(0, L / 2, 0); m.rotation.x = -Math.PI / 2; m.rotation.z = Math.atan2(face.z, face.x) - Math.PI / 2; }
+  else { m = ringMesh(0, hb.radius ?? 3, col, 0.3); m.material = new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide }); }
+  m.position.set(at.x + (hb.offsetX ?? 0), 0.05, at.z + (hb.offsetZ ?? 0));
+  live(m, 0.18, k => { (m.material as THREE.MeshBasicMaterial).opacity = 0.35 * (1 - k); });
+}
+
+// ---------------------------------------------------------------- 钟声（合成；对应 GameAudio.extTone：正弦 + 指数衰减，钟的非整数泛音）
+const TONES: Record<BellTone, { f: number; partials: number[] }> = {
+  bronze: { f: 392, partials: [1, 2.0, 2.76, 5.4] }, deep: { f: 196, partials: [1, 2.0, 2.4, 3.0, 4.2] }, cracked: { f: 330, partials: [1, 2.13, 2.9, 4.7] },
+  silver: { f: 659, partials: [1, 2.0, 3.0, 5.4] }, tide: { f: 294, partials: [1, 2.0, 2.76, 5.4] }, ember: { f: 262, partials: [1, 2.0, 2.76, 4.1] },
+};
+let AC: AudioContext | null = null, master: GainNode | null = null;
+function audioInit() { if (AC) { if (AC.state === 'suspended') void AC.resume(); return; } try { AC = new AudioContext(); master = AC.createGain(); master.gain.value = 0.9; master.connect(AC.destination); } catch { AC = null; } }
+function tone(f: number, dur: number, gain: number, a = 0.003) {
+  if (!AC || !master || P.mute) return;
+  const t = AC.currentTime, o = AC.createOscillator(), g = AC.createGain();
+  o.type = 'sine'; o.frequency.value = f;
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(gain, t + a); g.gain.exponentialRampToValueAtTime(0.0001, t + a + dur);
+  o.connect(g); g.connect(master); o.start(t); o.stop(t + a + dur + 0.05);
+}
+function bell(tn: BellTone, gain: number, dur: number, pitch = 1) {
+  if (!bellOn('sfx')) return;
+  const t = TONES[tn] ?? TONES.bronze;
+  t.partials.forEach((m, i) => tone(t.f * pitch * m, dur / (1 + i * 0.6), gain / (1 + i * 0.9)));
+}
+const thud = (g = 0.15) => tone(90, 0.12, g, 0.002);
+
+// ---------------------------------------------------------------- HUD（web/bellbeat.ts 同款：底部钟铃时间轴 + 回响 5 格 + PERFECT）
+const HORIZON = 2.4, J = 0.16;
+const hud = { root: $('bell-hud'), track: $('bh-track'), win: $('bh-win'), info: $('bh-info'), perfect: $('bell-perfect'), btn: $('bh-btn'), cells: [] as HTMLElement[], marks: [] as HTMLElement[] };
+{ const row = $('bh-row'); for (let i = 0; i < BELL_RULES.echoMax; i++) { const c = document.createElement('div'); c.className = 'bh-c'; row.insertBefore(c, hud.btn); hud.cells.push(c); }
+  for (let i = 0; i < 16; i++) { const m = document.createElement('div'); m.className = 'bh-m'; m.style.display = 'none'; hud.track.appendChild(m); hud.marks.push(m); }
+  hud.btn.addEventListener('pointerdown', e => { e.stopPropagation(); e.preventDefault(); doBurst(); }); }
+function hudFrame() {
+  if (!fight || !bellOn('hud')) { hud.root.style.display = 'none'; return; }
+  hud.root.style.display = 'block';
+  const c = fight.clock, t = c.t, W = hud.track.clientWidth || 440;
+  hud.win.style.width = `${Math.max(4, (fight.windowMs / 1000) / HORIZON * W * (1 - J))}px`;
+  const beats = c.beats(t - 0.25, t + HORIZON);
+  hud.marks.forEach((m, i) => {
+    const b = beats[i]; if (!b) { m.style.display = 'none'; return; }
+    const x = J + (b.time - t) / HORIZON * (1 - J);
+    m.style.display = x < -0.02 || x > 1.02 ? 'none' : 'block';
+    m.style.left = `${(x * 100).toFixed(2)}%`;
+    m.className = `bh-m${b.accent ? ' ac' : ''}${Math.abs(b.time - t) * 1000 <= fight!.windowMs / 2 ? ' hit' : ''}`;
+  });
+  hud.cells.forEach((cell, i) => { cell.classList.toggle('on', i < fight!.echo); cell.style.display = bellOn('burst') ? '' : 'none'; });
+  hud.root.classList.toggle('full', fight.burstReady);
+  const info = `${c.bpm} BPM · ±${fight.windowMs / 2}ms`; if (hud.info.textContent !== info) hud.info.textContent = info;
+}
+function showPerfect(sub: string) { const el = hud.perfect; el.innerHTML = `PERFECT<small>${sub}</small>`; el.classList.remove('go'); void el.offsetWidth; el.classList.add('go'); }
+let toastT = 0;
+function toast(s: string, color = '#ffd060', sec = 2.2) { const el = $('toast'); el.textContent = s; el.style.color = color; el.style.opacity = '1'; toastT = sec; }
+function floatText(p: Pos, s: string, color: string, big = false) {
+  const el = document.createElement('div'); el.className = 'ft' + (big ? ' big' : ''); el.textContent = s; el.style.color = color; $('fts').appendChild(el);
+  const v = new THREE.Vector3(p.x + (Math.random() - 0.5), 3.2, p.z); let k = 0;
+  const tick = () => { k += 1 / 50; v.y += 0.03; const s2 = v.clone().project(camera); el.style.left = `${(s2.x * 0.5 + 0.5) * innerWidth}px`; el.style.top = `${(-s2.y * 0.5 + 0.5) * innerHeight}px`; el.style.opacity = String(1 - k); if (k < 1) requestAnimationFrame(tick); else el.remove(); };
+  tick();
+}
+
+// 地面金环收缩
+const ringO = ringMesh(0.62, 0.7, GOLD), ringI = ringMesh(0.29, 0.35, GOLD2); ringO.renderOrder = ringI.renderOrder = 5; scene.add(ringO, ringI);
+function ringFrame() {
+  const show = !!fight && bellOn('ring'); ringO.visible = ringI.visible = show; if (!show) return;
+  const c = fight!.clock, t = c.t, nb = c.nextBeat(t), k = Math.min(1, Math.max(0, (nb - t) / c.period));
+  const near = Math.min(Math.abs(c.prevBeat(t) - t), nb - t) * 1000 <= fight!.windowMs / 2;
+  ringO.position.set(player.pos.x, 0.07, player.pos.z); ringI.position.set(player.pos.x, 0.06, player.pos.z);
+  ringO.scale.setScalar(0.95 + (3.0 - 0.95) * k); ringI.scale.setScalar(0.95);
+  (ringO.material as THREE.MeshBasicMaterial).opacity = near ? 1 : 0.25 + 0.55 * (1 - k);
+  (ringI.material as THREE.MeshBasicMaterial).opacity = near ? 0.9 : 0.3;
+}
+
+// ---------------------------------------------------------------- 战斗状态
+const feel = new HitFeel({ shake: true, shakeIntensity: 1, hitStop: true });
+const dodge = new DodgeRoll();
+let player!: Unit, boss!: Unit, fx!: EffectSystem, brain!: BossBrain, entry!: BossEntry, table!: BellBeatTable, clock!: BeatClock;
+let fight: BellBeatFight | null = null, lastT = 0;
+let gameT = 0, fightT = 0, fightOn = false, killedAt: number | null = null, dmgScale = 1;
+let basicCd = 0, heavyCd = 0, lastDelta: { ms: number; kind: string; ok: boolean } | null = null;
+const tele = new Map<number, THREE.Mesh>(), zones = new Map<number, THREE.Mesh>();
+let cast: { name: string; t: number; dur: number } | null = null;
+const facing: Pos = { x: 0, z: 1 };
+const resolved = (d: SkillDef): ResolvedSkill => ({ baseId: d.id, displayName: d.name, slot: d.slot, element: d.element, shape: d.shape, tags: [...d.tags], stats: { ...d.stats }, effects: d.effects.filter(e => e.type !== 'stun'), appliedModifiers: [] });
+const SK_L = resolved(SKILLS.slash), SK_R = resolved(SKILLS.thunderclap);
+
+function scaledTable(t: BellBeatTable): BellBeatTable {
+  return { ...t, phases: t.phases.map(s => ({ ...s, bpm: Math.max(20, Math.round(s.bpm * P.bpmMul)) })) };
+}
+function applyBpm() {
+  if (!clock) return;
+  const src = entry.table.phases; (clock.table.phases as { bpm: number }[]).forEach((s, i) => s.bpm = Math.max(20, Math.round(src[i].bpm * P.bpmMul)));
+}
+
+const listener: BellListener = {
+  onBeat: (b: BeatTick, src) => { if (b.accent) bell(src.clock.table.tone ?? 'bronze', 0.035 * 2, 1.4); else bell(src.clock.table.tone ?? 'bronze', 0.012 * 2, 0.35, 2); },
+  onPerfect: (r: JudgeResult, echo, src) => {
+    if (bellOn('hud')) showPerfect(bellOn('burst') ? `回响 ${echo}/${BELL_RULES.echoMax}` : (r.kind === 'dodge' ? '拍点翻滚' : '拍点重击'));
+    bell(src.clock.table.tone ?? 'bronze', 0.12, 1.6, 1.5);
+    const heavy = r.kind === 'heavy', pp = heavy ? boss.getPos() : player.getPos();
+    goldBurstAt(pp, heavy ? 4.5 : 3.2);
+    if (bellOn('feel')) {
+      const stop = (heavy ? FEEL_TABLE.heavy.stop : FEEL_TABLE.hit.stop) * BELL_RULES.perfectStopMul;
+      const shake = (heavy ? FEEL_TABLE.heavy.shake : FEEL_TABLE.crit.shake) * BELL_RULES.perfectShakeMul;
+      feel.emitRaw(stop, shake, 0.08, heavy ? { x: pp.x - player.pos.x, z: pp.z - player.pos.z } : undefined, heavy ? 'heavy' : 'hit');
+    }
+  },
+  onEchoFull: src => { bell(src.clock.table.tone ?? 'bronze', 0.1, 2.2, 0.75); toast('回响已满：按 V 释放「钟鸣爆发」'); },
+  onBurst: (center, radius, src) => {
+    bell(src.clock.table.tone ?? 'bronze', 0.32, 3.2, 0.5); bell('deep', 0.2, 3.6, 0.5);
+    bellGhost(center);
+    if (bellOn('fx')) {
+      shockwave(center, radius, GOLD, 0.6, 0.12);
+      setTimeout(() => shockwave(center, radius * 1.25, GOLD2, 0.7, 0.08), 160);
+      setTimeout(() => shockwave(center, radius * 0.7, GOLD, 0.5, 0.2), 320);
+      pillar(center, 1.6, 10, GOLD, 0.9);
+      sparks({ x: center.x, y: 0.6, z: center.z }, 60, 10, 1.5, GOLD2, 0.8, 0.35);
+    }
+    feel.emit('ultimate', 1.2);
+  },
+  onExecStart: (u, sec) => { toast(`钟鸣处决！${sec} 秒内首领受到伤害 +${Math.round(BELL_RULES.execVuln * 100)}%`, '#ffd060', sec); goldBurstAt(u.getPos(), 5); },
+};
+
+function clearFx() {
+  for (const m of tele.values()) scene.remove(m); for (const m of zones.values()) scene.remove(m); tele.clear(); zones.clear();
+  for (const l of lives) scene.remove(l.obj); lives.length = 0;
+}
+function startFight() {
+  bellClearAll(); clearFx();
+  entry = BOSSES.find(b => b.key === P.bossKey) ?? BOSSES[0];
+  const def0 = entry.def ?? genericDef(entry);
+  const def: BossDef = { ...def0, config: { ...def0.config, aggroRange: 99, leashRange: 999, patrolRadius: 0 } };
+  player = new Unit('玩家', 'player', 1e9, { x: 0, z: 6 });
+  boss = new Unit(entry.key, 'enemy', entry.hp, { x: 0, z: -4 }, true);
+  const world: CombatWorld = { units: () => [player, boss], resetCooldown: () => {} };
+  fx = new EffectSystem(world);
+  player.onImmune = () => floatText(player.pos, '免疫', '#9fe8ff');
+  player.onDamaged = (a) => { player.dmgTaken += a; player.hitsTaken++; player.hp = player.maxHp; floatText(player.pos, `-${Math.round(a)}`, '#ff6060'); feel.emit('hurt'); };
+  boss.onDamaged = (a, _el, _s, crit, tick) => { floatText(boss.pos, `${Math.round(a)}`, tick ? '#c8b080' : crit ? '#ffb040' : '#ffffff', !!crit); if (!tick) bMat?.emissive.setHex(0x553311); };
+  brain = new BossBrain(boss, { ...boss.pos }, def, (tg, d, el, eff) => { fx.dealDamage(tg, d, el, boss); if (eff && tg.alive && !tg.status.isInvulnerable && eff.type === 'slow') tg.status.add({ key: 'slow:boss', kind: 'slow', remaining: eff.duration, percent: eff.percent, source: boss }); }, {
+    onTelegraph: (id, pos, r, dur) => {
+      const g = new THREE.Group() as unknown as THREE.Mesh;
+      const fill = ringMesh(0, 1, 0xff3020, 0.25); fill.material = new THREE.MeshBasicMaterial({ color: 0xff3020, transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide });
+      const edge = ringMesh(0.94, 1, 0xff5030, 0.9); const grow = ringMesh(0, 1, 0xff5030, 0.35); grow.material = new THREE.MeshBasicMaterial({ color: 0xff6040, transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide });
+      g.add(fill, edge, grow); g.scale.setScalar(r); g.position.set(pos.x, 0.04 + id % 5 * 0.002, pos.z);
+      g.userData = { dur, t: 0, grow }; scene.add(g); tele.set(id, g);
+    },
+    onTelegraphResolve: (id, hit) => { const g = tele.get(id); if (!g) return; scene.remove(g); tele.delete(id); shockwave({ x: g.position.x, z: g.position.z }, g.scale.x, hit ? 0xff4020 : 0xffa060, 0.35, 0.25); feel.emit(hit ? 'bossSlam' : 'bossSlamMiss'); thud(0.2); },
+    onTelegraphDodged: () => { toast('翻滚躲过！', '#9fe8ff', 0.8); },
+    onCastStart: (name, ct) => { cast = { name, t: 0, dur: ct }; },
+    onCastEnd: (name, ok) => { cast = null; toast(ok ? `${name}：读条完成` : `${name}：被打断`, ok ? '#ff8060' : '#9fe8ff', 1.2); },
+    onPhase: (ph, i) => toast(`${ph.name}${ph.yell ? '：' + ph.yell : ''}（${clock.table.phases[Math.min(i, clock.table.phases.length - 1)].bpm} BPM）`, '#ffb070', 2.5),
+    onSummon: (n) => toast(`首领召唤 ${n} 个小怪（训练场不刷小怪）`, '#c8b080', 1.5),
+    onZone: (id, pos, r) => { const m = ringMesh(0, r, 0x40c040, 0.35); m.material = new THREE.MeshBasicMaterial({ color: 0x50d050, transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide }); m.position.set(pos.x, 0.03, pos.z); scene.add(m); zones.set(id, m); },
+    onZoneEnd: (id) => { const m = zones.get(id); if (m) { scene.remove(m); zones.delete(id); } },
+  });
+  boss.onInterrupt = () => brain.interrupt();
+  // 训练场用选中的那条表（含 BPM 倍率）：BossBrain 默认按名字查表，脚本首领 / 倍率要换成自己的钟；首领进战前换，登记时用的就是这个钟
+  table = scaledTable(entry.table); clock = new BeatClock(table);
+  (brain as unknown as { beat: BeatClock | null }).beat = BELL.on ? clock : null;
+  fight = null; lastT = 0; fightT = 0; fightOn = false; killedAt = null; cast = null; lastDelta = null;
+  dodge.reset(); basicCd = 0; heavyCd = 0; feel.stop = 0; feel.shake = 0;
+  // 输出：理想打法约 60 秒击杀（普攻 0.8 秒 + 重击按「重击冷却」）
+  dmgScale = entry.hp / 60 / (SKILLS.slash.stats.damage / Math.max(0.8, SKILLS.slash.stats.cooldown) + SKILLS.thunderclap.stats.damage / Math.max(0.5, P.heavyCd));
+  buildBossMesh(entry);
+  bossInfo();
+}
+
+// ---------------------------------------------------------------- 输入
+const keys = new Set<string>();
+const mouse = new THREE.Vector2(), ray = new THREE.Raycaster(), groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), mouseW = new THREE.Vector3();
+addEventListener('keydown', e => {
+  if ((e.target as HTMLElement)?.closest?.('#panel') && (e.target as HTMLElement).tagName !== 'BUTTON') return;
+  audioInit();
+  const k = e.key.toLowerCase(); keys.add(k);
+  if (k === ' ') { e.preventDefault(); doRoll(); }
+  if (k === 'v') doBurst();
+  if (k === 'r') startFight();
+});
+addEventListener('keyup', e => keys.delete(e.key.toLowerCase()));
+canvas.addEventListener('pointermove', e => { const r = canvas.getBoundingClientRect(); mouse.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1); });
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+const held = { l: false, r: false };
+canvas.addEventListener('pointerdown', e => { audioInit(); (document.activeElement as HTMLElement)?.blur?.(); if (e.button === 0) { held.l = true; doAttack(false); } if (e.button === 2) { held.r = true; doAttack(true); } });
+addEventListener('pointerup', e => { if (e.button === 0) held.l = false; if (e.button === 2) held.r = false; });
+
+function moveDir(): Pos | null {
+  let x = 0, z = 0;
+  if (keys.has('w')) z -= 1; if (keys.has('s')) z += 1; if (keys.has('a')) x -= 1; if (keys.has('d')) x += 1;
+  const l = Math.hypot(x, z); return l ? { x: x / l, z: z / l } : null;
+}
+function doRoll() {
+  if (!player?.alive) return;
+  if (dodge.start(player, gameT, moveDir(), facing)) {
+    engage();
+    thud(0.08);
+    const r = fight?.judge('dodge'); noteJudge(r);
+  } else { const why = dodge.whyNot(player, gameT); if (why === '翻滚冷却中') toast(`翻滚冷却 ${dodge.cooldownLeft(gameT).toFixed(1)} 秒`, '#c8b080', 0.8); }
+}
+function doBurst() {
+  if (!fight || !bellOn('burst')) return;
+  if (!fight.burstReady) { toast(`回响 ${fight.echo}/${BELL_RULES.echoMax}：在钟声拍点上翻滚或重击命中首领来积累`, '#d8c090'); return; }
+  fight.burst(player.getPos(), [boss]);
+}
+function noteJudge(r: JudgeResult | null | undefined) { if (r) lastDelta = { ms: r.deltaMs, kind: r.kind === 'dodge' ? '翻滚' : '重击', ok: r.perfect }; }
+function engage() { if (!fightOn && boss.alive) { fightOn = true; brain.provoke(); } }
+
+/** 玩家技能的手感：手感表里有「左 / 右键套用 id」就按那个 id 查，缺字段回退该技能的现有值 */
+function feelOf(sk: ResolvedSkill, heavyBtn: boolean): ResolvedFeel {
+  const id = heavyBtn ? P.feelR : P.feelL;
+  return SKILL_FEEL.resolve(id ? { ...sk, baseId: id } : sk);
+}
+function inHitbox(f: ResolvedFeel, target: Pos, targetR: number): boolean {
+  const hb = f.hitbox, o = { x: player.pos.x + (hb.offsetX ?? 0), z: player.pos.z + (hb.offsetZ ?? 0) };
+  const dx = target.x - o.x, dz = target.z - o.z, d = Math.hypot(dx, dz);
+  switch (hb.shape) {
+    case 'circle': return d <= (hb.radius ?? 3) + targetR;
+    case 'cone': { if (d > (hb.radius ?? 3) + targetR) return false; const a = Math.acos(Math.max(-1, Math.min(1, (dx * facing.x + dz * facing.z) / (d || 1)))); return d < targetR || a <= THREE.MathUtils.degToRad((hb.angleDeg ?? 90) / 2) + Math.atan2(targetR, d); }
+    default: { const along = dx * facing.x + dz * facing.z, side = Math.abs(-dx * facing.z + dz * facing.x); const L = Math.max(2.5, hb.length ?? 2.5), W = hb.width ?? (hb.radius ? hb.radius * 2 : 1.2); return along > -targetR && along <= L + targetR && side <= W / 2 + targetR; }
+  }
+}
+function doAttack(heavyBtn: boolean) {
+  if (!player?.alive || dodge.rolling || killedAt !== null) return;
+  const sk = heavyBtn ? SK_R : SK_L;
+  if (heavyBtn ? heavyCd > 0 : basicCd > 0) return;
+  if (heavyBtn) heavyCd = P.heavyCd; else basicCd = Math.max(0.35, sk.stats.cooldown);
+  const f = feelOf(sk, heavyBtn);
+  hitboxFlash(f, player.pos, facing);
+  engage();
+  const bossR = entry.table.source === 'hand' ? 1.1 : 1.3;
+  if (!boss.alive || !inHitbox(f, boss.pos, bossR)) { thud(0.04); return; }
+  const s: ResolvedSkill = { ...sk, stats: { ...sk.stats, damage: sk.stats.damage * dmgScale } };
+  // 完美重击伤害 +perfectHeavyDmg：同 web/bellbeat.ts bellHeavyScope（结算前无副作用预判，结算期间临时串 preDeal）
+  const win = f.perfectWindowMs ?? undefined;
+  const mul = fight && f.heavy ? fight.heavyDamageMul(win) : 1;
+  const prev = fx.preDeal;
+  if (mul !== 1) fx.preDeal = (t, a, el, src, crit, tick) => { const v = prev ? prev(t, a, el, src, crit, tick) : a; return src === player && t === boss && !tick ? v * mul : v; };
+  try { fx.applySkill(s, player, [boss]); } finally { fx.preDeal = prev; }
+  // 手感：按手感表（缺字段 = 现有值：普攻 40ms / 0、技能 80ms / 0.3）
+  const dir = { x: boss.pos.x - player.pos.x, z: boss.pos.z - player.pos.z };
+  feel.emitRaw(f.hitstopMs / 1000, f.shake, 0.08, dir, heavyBtn ? 'heavy' : 'hit');
+  sparks({ x: boss.pos.x, y: 1.4, z: boss.pos.z }, heavyBtn ? 16 : 6, heavyBtn ? 5 : 3, 0.8, heavyBtn ? 0xffb060 : 0xffffff, 0.3, 0.2);
+  thud(heavyBtn ? 0.22 : 0.1);
+  if (f.knockback > 0) toast(`击退 ${f.knockback} 米（首领不吃击退，和游戏规则一致）`, '#a0a0a0', 0.6);
+  if (fight && f.heavy) noteJudge(fight.judge('heavy', win));
+  else if (fight) noteJudge({ ...judgeAt(fight.clock, fight.clock.t, win ?? fight.windowMs, 'heavy'), kind: 'heavy', perfect: false } as JudgeResult);   // 普攻只显示离拍，不判定
+}
+
+// ---------------------------------------------------------------- 主循环
+let prevNow = performance.now();
+function frame(now: number) {
+  const raw = Math.min(0.1, (now - prevNow) / 1000); prevNow = now;
+  const scale = feel.update(Math.min(0.05, raw), raw);
+  const dt = Math.min(0.05, raw) * scale;
+  gameT += dt;
+  // 玩家
+  if (player.alive) {
+    const md = moveDir();
+    ray.setFromCamera(mouse, camera); if (ray.ray.intersectPlane(groundPlane, mouseW)) { const fx_ = mouseW.x - player.pos.x, fz = mouseW.z - player.pos.z, l = Math.hypot(fx_, fz); if (l > 0.3) { facing.x = fx_ / l; facing.z = fz / l; } }
+    const st = dodge.step(dt);
+    if (st) { player.pos.x += st.x; player.pos.z += st.z; }
+    else if (md) { const sp = 6 * player.status.speedMultiplier; player.pos.x += md.x * sp * dt; player.pos.z += md.z * sp * dt; }
+    const l = Math.hypot(player.pos.x, player.pos.z); if (l > ARENA_R) { player.pos.x *= ARENA_R / l; player.pos.z *= ARENA_R / l; }
+    basicCd -= dt; heavyCd -= dt;
+    if (held.l) doAttack(false); if (held.r) doAttack(true);
+  }
+  // 首领（真实 BossBrain）
+  const it: BossIntent = brain.update(fightOn ? dt : 0, player);
+  fx.update(dt);
+  if (it.moveDir && it.speed > 0) { boss.pos.x += it.moveDir.x * it.speed * dt; boss.pos.z += it.moveDir.z * it.speed * dt; }
+  // 节拍源（和游戏一样从 bellActive() 取）
+  const src: BellSource | null = BELL.on ? bellActive() : null;
+  if (src && (!fight || fight.src !== src)) { src.diff = P.diff; fight = new BellBeatFight(src, listener); lastT = src.clock.t; }
+  if (!src && fight && !boss.alive) fight = null;
+  if (fight) {
+    fight.src.diff = P.diff;
+    const t = fight.clock.t; if (t < lastT) lastT = t;
+    const crossed = t > lastT ? fight.clock.beats(lastT + 1e-9, t) : []; lastT = t;
+    fight.update(dt, crossed);
+  }
+  if (fightOn && killedAt === null) fightT += dt;
+  if (!boss.alive && killedAt === null) { killedAt = fightT; feel.emit('bossKill'); bell(entry.table.tone ?? 'bronze', 0.3, 3, 0.5); toast(`击杀！用时 ${fightT.toFixed(1)} 秒（R 重开）`, '#ffe48a', 6); bMesh.visible = false; sparks({ x: boss.pos.x, y: 1.5, z: boss.pos.z }, 80, 8, 2, GOLD, 1.2, 0.4); }
+  // 画面
+  pMesh.position.set(player.pos.x, 0, player.pos.z); pMesh.rotation.y = Math.atan2(facing.x, facing.z);
+  pMesh.children[0].scale.y = dodge.rolling ? 0.55 : 1;
+  bMesh.position.set(boss.pos.x, 0, boss.pos.z);
+  if (it.faceTo) bMesh.rotation.y = Math.atan2(it.faceTo.x - boss.pos.x, it.faceTo.z - boss.pos.z);
+  if (bMat) { bMat.emissive.multiplyScalar(0.85); if (boss.status.isStunned && boss.alive) bMat.emissive.setHex(0x6a5010); }
+  for (const g of tele.values()) { const u = g.userData as { dur: number; t: number; grow: THREE.Mesh }; u.t += dt; u.grow.scale.setScalar(Math.min(1, u.t / u.dur)); }
+  for (let i = lives.length - 1; i >= 0; i--) { const L = lives[i]; L.t += raw; L.f(Math.min(1, L.t / L.dur), raw); if (L.t >= L.dur) { scene.remove(L.obj); lives.splice(i, 1); } }
+  // 镜头：跟随 + 震屏（HitFeel.shake）+ 方向推（HitFeel.push）
+  const sh = feel.shake * 0.35, push = feel.push * 0.35;
+  camera.position.set(player.pos.x + (Math.random() - 0.5) * sh + feel.dirX * push, 15 + (Math.random() - 0.5) * sh, player.pos.z + 11 + (Math.random() - 0.5) * sh + feel.dirZ * push);
+  camera.lookAt(player.pos.x + feel.dirX * push, 0.8, player.pos.z - 1 + feel.dirZ * push);
+  ringFrame(); hudFrame(); panelFrame(raw);
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+function resize() { const w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
+addEventListener('resize', resize);
+
+// ---------------------------------------------------------------- 右侧面板
+const sel = $<HTMLSelectElement>('boss');
+{
+  const g1 = document.createElement('optgroup'); g1.label = `BossBrain 首领（地下城 / 世界 / 资料片，${BOSSES.filter(b => b.group === 'brain').length}）`;
+  const g2 = document.createElement('optgroup'); g2.label = `脚本首领（长副本 / 三首领 / 深渊，${BOSSES.filter(b => b.group === 'raid').length}）`;
+  for (const b of BOSSES) { const o = document.createElement('option'); o.value = b.key; o.textContent = `${b.label}${b.table.source === 'hand' ? ' ♪' : ''}`; (b.group === 'brain' ? g1 : g2).appendChild(o); }
+  sel.append(g1, g2); sel.value = P.bossKey;
+  sel.addEventListener('change', () => { P.bossKey = sel.value; startFight(); sel.blur(); });
+  $('boss-n').textContent = String(BOSSES.length);
+}
+function bossInfo() {
+  const t = entry.table;
+  $('boss-info').innerHTML = `节拍 <b>${t.phases.map(s => s.bpm).join(' → ')}</b> BPM ×${P.bpmMul.toFixed(2)} = <b>${clock.table.phases.map(s => s.bpm).join(' → ')}</b>（${t.source === 'hand' ? '手写' : '推导'} · ${t.tone ?? 'bronze'}）<br>`
+    + `机制：${entry.def ? '游戏真实 BossDef' : '训练场通用 4 招（该首领的机制在 web/raid.ts / 资料片里，训练场不载入）'} · 血量 ${entry.hp}`
+    + (t.note ? `<br><i>${t.note}</i>` : '');
+}
+const diffSel = $<HTMLSelectElement>('diff'); diffSel.value = P.diff; diffSel.addEventListener('change', () => { P.diff = diffSel.value as BellDifficulty; diffSel.blur(); });
+function slider(id: string, get: () => number, set: (v: number) => void, fmt: (v: number) => string) {
+  const el = $<HTMLInputElement>(id), out = $(id + '-v');
+  el.value = String(get()); out.textContent = fmt(get());
+  el.addEventListener('input', () => { set(+el.value); out.textContent = fmt(+el.value); });
+}
+slider('bpm', () => P.bpmMul, v => { P.bpmMul = v; applyBpm(); bossInfo(); }, v => `×${v.toFixed(2)}`);
+slider('stop', () => BELL_RULES.perfectStopMul, v => BELL_RULES.perfectStopMul = v, v => `×${v.toFixed(2)}`);
+slider('shake', () => BELL_RULES.perfectShakeMul, v => BELL_RULES.perfectShakeMul = v, v => `×${v.toFixed(2)}`);
+slider('exec', () => BELL_RULES.execVuln, v => BELL_RULES.execVuln = v, v => `+${Math.round(v * 100)}%`);
+slider('heavy', () => BELL_RULES.perfectHeavyDmg, v => BELL_RULES.perfectHeavyDmg = v, v => `+${Math.round(v * 100)}%`);
+slider('hcd', () => P.heavyCd, v => P.heavyCd = v, v => `${v.toFixed(1)} 秒`);
+$<HTMLInputElement>('mute').addEventListener('change', e => P.mute = (e.target as HTMLInputElement).checked);
+$<HTMLInputElement>('quant').checked = BELL.quant; $<HTMLInputElement>('quant').addEventListener('change', e => BELL.quant = (e.target as HTMLInputElement).checked);
+$('restart').addEventListener('click', e => { startFight(); (e.target as HTMLElement).blur(); });
+
+let panelAcc = 0;
+function panelFrame(raw: number) {
+  if (toastT > 0) { toastT -= raw; if (toastT <= 0) $('toast').style.opacity = '0'; }
+  if (cast) { cast.t += raw; $('castbar').style.display = 'block'; $('cast-name').textContent = cast.name; $('cast-fill').style.width = `${Math.min(100, cast.t / cast.dur * 100)}%`; } else $('castbar').style.display = 'none';
+  $('cd').textContent = `翻滚 ${dodge.cooldownLeft(gameT) > 0 ? dodge.cooldownLeft(gameT).toFixed(1) + 's' : '就绪'} · 重击 ${heavyCd > 0 ? heavyCd.toFixed(1) + 's' : '就绪'}`;
+  if ((panelAcc += raw) < 0.1) return; panelAcc = 0;
+  const s = fight?.stats;
+  const pct = (a: number, b: number) => b ? `${(a / b * 100).toFixed(1)}%` : '—';
+  const hpP = boss.hp / boss.maxHp;
+  $('stats').innerHTML = [
+    ['计时', `${fightT.toFixed(1)} 秒${killedAt !== null ? '（已击杀）' : fightOn ? '' : '（出手 / 翻滚开战）'}`],
+    ['首领剩余血', `${Math.max(0, Math.round(boss.hp))} / ${boss.maxHp}（${(hpP * 100).toFixed(1)}%）· 阶段 ${brain.phaseIndex + 1} · ${clock.bpm} BPM`],
+    ['完美率', s ? `${pct(s.perfect, s.judged)}（${s.perfect}/${s.judged}；翻滚 ${s.perfectDodge}/${s.judgedDodge}，重击 ${s.perfectHeavy}/${s.judgedHeavy}）` : '—'],
+    ['回响', fight ? `${fight.echo}/${BELL_RULES.echoMax}（累计 ${s!.echoGained}）` : '—'],
+    ['爆发次数', s ? `${s.bursts}${fight?.exec ? ` · 处决中 ${fight.exec.left.toFixed(1)}s` : ''}` : '—'],
+    ['上一下', lastDelta ? `${lastDelta.kind} ${lastDelta.ms >= 0 ? '+' : ''}${lastDelta.ms.toFixed(0)}ms ${lastDelta.ok ? '✓ 完美' : '落拍'}` : '—'],
+    ['受击', `${player.hitsTaken} 次 / ${Math.round(player.dmgTaken)}（训练场不死）`],
+  ].map(([k, v]) => `<div><span>${k}</span>${v}</div>`).join('');
+  $<HTMLDivElement>('hpfill').style.width = `${Math.max(0, hpP * 100)}%`;
+}
+
+// ---------------------------------------------------------------- 技能手感 JSON（拖入 / 选择文件；按 docs/技能编辑器导出格式_草案.md + core/SkillFeel）
+const KNOWN = ['id', 'skillId', 'skill_id', 'hitstopMs', 'hitstunMs', 'hitStopMs', 'hitstop', 'hitStop', 'shake', 'knockback', 'knockbackM', 'hitbox', 'collider', 'vfx', 'vfxKey', 'sfx', 'sfxKey', 'perfectWindowMs', 'perfectWindow', 'beats', 'hitFrames', 'heavy'];
+const FIELD_HELP = '需要：顶层 { "skills": [ … ] }（也接受 skills 对象或直接数组），每条至少有 id；可选 hitstopMs / shake / knockback / hitbox{shape,radius,angleDeg,length,width} / vfx / sfx / perfectWindowMs / beats / heavy';
+function loadFeelText(text: string, name: string) {
+  const out = $('feel-report');
+  let doc: unknown;
+  try { doc = JSON.parse(text); } catch (e) { out.innerHTML = `<b class="bad">${name}：不是合法 JSON</b>（${esc((e as Error).message)}）<br>${FIELD_HELP}`; return; }
+  SKILL_FEEL.clear();
+  const r = SKILL_FEEL.load(doc);
+  // 逐条看缺什么 / 有什么不认识的字段（不认识的字段只提示，不报错）
+  const list: unknown[] = Array.isArray(doc) ? doc : doc && typeof doc === 'object' ? (Array.isArray((doc as Record<string, unknown>).skills) ? (doc as { skills: unknown[] }).skills : (doc as { skills?: object }).skills && typeof (doc as { skills?: object }).skills === 'object' ? Object.entries((doc as { skills: Record<string, object> }).skills).map(([id, v]) => ({ id, ...v })) : []) : [];
+  const ids: string[] = [], unknown = new Set<string>();
+  for (const e of list) if (e && typeof e === 'object') { const o = e as Record<string, unknown>; const id = o.id ?? o.skillId ?? o.skill_id; if (typeof id === 'string') ids.push(id); for (const k of Object.keys(o)) if (!KNOWN.includes(k)) unknown.add(k); }
+  const lines: string[] = [];
+  lines.push(`<b class="${r.count ? 'ok' : 'bad'}">${esc(name)}：读到 ${r.count} 条</b>${r.format ? ` · format ${esc(r.format)}` : ''}${r.version !== undefined ? ` · v${r.version}` : ''}`);
+  if (!r.count) lines.push(FIELD_HELP);
+  for (const w of r.warnings) lines.push(`<span class="warn">⚠ ${esc(w)}</span>`);
+  if (unknown.size) lines.push(`<span class="warn">不认识的字段（已忽略）：${esc([...unknown].join(', '))}</span>`);
+  // 左 / 右键套用
+  const opts = (cur: string, self: string) => [`<option value="">技能自身（${self}）</option>`, ...ids.map(i => `<option${i === cur ? ' selected' : ''}>${esc(i)}</option>`)].join('');
+  if (!ids.includes(P.feelL)) P.feelL = '';
+  // 表里没有 thunderclap：右键默认套第一条「不是普攻 slash、也没写 heavy:false」的记录，方便直接试编辑器导出的别的技能
+  if (!ids.includes(P.feelR)) P.feelR = ids.includes(SK_R.baseId) ? '' : ids.find(i => SKILL_FEEL.get(i)?.heavy !== false && i !== SK_L.baseId) ?? '';
+  $('feel-map').innerHTML = `左键套用 <select id="fl">${opts(P.feelL, SK_L.baseId)}</select> 右键套用 <select id="fr">${opts(P.feelR, SK_R.baseId)}</select>`;
+  $<HTMLSelectElement>('fl').addEventListener('change', e => { P.feelL = (e.target as HTMLSelectElement).value; feelView(); (e.target as HTMLElement).blur(); });
+  $<HTMLSelectElement>('fr').addEventListener('change', e => { P.feelR = (e.target as HTMLSelectElement).value; feelView(); (e.target as HTMLElement).blur(); });
+  if (r.count && !ids.includes(SK_L.baseId) && !ids.includes(SK_R.baseId)) lines.push(`<span class="warn">表里没有训练场技能 id（slash 左键 / thunderclap 右键）：已把右键套到「${esc(P.feelR || '—')}」，可在下面改</span>`);
+  out.innerHTML = lines.join('<br>');
+  try { localStorage.setItem('arena_skillfeel', text); localStorage.setItem('arena_skillfeel_name', name); } catch { /* file:// 某些浏览器不给 */ }
+  feelView();
+}
+function feelView() {
+  const row = (label: string, f: ResolvedFeel) => {
+    const v = (k: keyof ResolvedFeel['from'], s: string) => `<span class="${f.from[k] === 'json' ? 'json' : 'fb'}">${s}</span>`;
+    const hb = f.hitbox;
+    return `<div><b>${label}</b> ${esc(f.id)}：${v('hitstopMs', `顿帧 ${f.hitstopMs}ms`)} · ${v('shake', `震屏 ${f.shake}`)} · ${v('knockback', `击退 ${f.knockback}m`)} · ${v('hitbox', `范围 ${hb.shape}${hb.radius !== undefined ? ' r' + hb.radius : ''}${hb.angleDeg !== undefined ? ' ' + hb.angleDeg + '°' : ''}${hb.length !== undefined ? ' L' + hb.length : ''}`)} · ${v('perfectWindowMs', `窗口 ${f.perfectWindowMs ?? '按难度'}`)} · ${v('heavy', f.heavy ? '算重击' : '不算重击')}${f.vfx ? ` · vfx ${esc(f.vfx)}` : ''}${f.sfx ? ` · sfx ${esc(f.sfx)}` : ''}${f.beats.length ? ` · beats ${f.beats.join('/')}ms（只显示）` : ''}</div>`;
+  };
+  $('feel-view').innerHTML = row('左键', feelOf(SK_L, false)) + row('右键', feelOf(SK_R, true)) + `<div class="legend"><span class="json">金色 = 来自 JSON</span> · <span class="fb">灰色 = 回退现有值</span></div>`;
+}
+const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
+addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('drag'); });
+addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('drag'); });
+addEventListener('drop', e => { e.preventDefault(); document.body.classList.remove('drag'); const f = e.dataTransfer?.files?.[0]; if (f) f.text().then(t => loadFeelText(t, f.name)); else { const t = e.dataTransfer?.getData('text'); if (t) loadFeelText(t, '拖入文本'); } });
+$<HTMLInputElement>('feel-file').addEventListener('change', e => { const f = (e.target as HTMLInputElement).files?.[0]; if (f) f.text().then(t => loadFeelText(t, f.name)); });
+$('feel-clear').addEventListener('click', () => { SKILL_FEEL.clear(); P.feelL = P.feelR = ''; $('feel-report').textContent = '已清空：全部回退现有值'; $('feel-map').innerHTML = ''; try { localStorage.removeItem('arena_skillfeel'); } catch { /* */ } feelView(); });
+$('feel-sample').addEventListener('click', () => loadFeelText(JSON.stringify({ format: 'darkrock-skillfeel', version: 1, skills: [
+  { id: 'slash', hitstopMs: 55, shake: 0.08, hitbox: { shape: 'cone', radius: 3, angleDeg: 100 } },
+  { id: 'thunderclap', hitstopMs: 110, shake: 0.45, knockback: 2.5, hitbox: { shape: 'circle', radius: 6 }, perfectWindowMs: 220, beats: [180] },
+] }), '草案示例'));
+
+// ---------------------------------------------------------------- 启动
+resize();
+startFight();
+try { const t = localStorage.getItem('arena_skillfeel'); if (t) loadFeelText(t, `${localStorage.getItem('arena_skillfeel_name') ?? '上次'}（自动恢复）`); else feelView(); } catch { feelView(); }
+(window as unknown as { __arena: unknown }).__arena = { P, BELL, BELL_RULES, get fight() { return fight; }, get boss() { return boss; }, get player() { return player; }, get clock() { return clock; }, start: startFight, loadFeel: (j: unknown, n = 'console') => loadFeelText(typeof j === 'string' ? j : JSON.stringify(j), n), roll: doRoll, attack: doAttack, burst: doBurst, BOSSES: BOSSES.map(b => b.key) };
+requestAnimationFrame(frame);

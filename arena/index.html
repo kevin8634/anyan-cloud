@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>暗岩传说 · 节拍训练场</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#14110d;color:#eadcc0;font:13px/1.45 system-ui,"PingFang SC","Microsoft YaHei",sans-serif}
+#cv{position:fixed;inset:0;width:100%;height:100%;display:block}
+body.drag::after{content:"松手读取技能手感 JSON";position:fixed;inset:0;display:flex;align-items:center;justify-content:center;font-size:28px;color:#ffd060;background:rgba(20,14,6,.6);border:3px dashed #ffd060;z-index:50}
+#panel{position:fixed;right:0;top:0;bottom:0;width:330px;overflow-y:auto;background:rgba(18,14,9,.88);border-left:1px solid rgba(255,208,96,.25);padding:10px 12px;box-sizing:border-box;z-index:10}
+#panel h1{font-size:15px;margin:0 0 2px;color:#ffd878}#panel h2{font-size:12px;margin:12px 0 4px;color:#c8a050;border-bottom:1px solid rgba(255,208,96,.2);padding-bottom:2px}
+#panel .sub{font-size:11px;color:#a89870}
+#panel select,#panel button{background:#2a2114;color:#f0e0c0;border:1px solid #6a5630;border-radius:4px;padding:2px 4px;font:inherit;max-width:100%}
+#panel button{cursor:pointer;padding:3px 8px}#panel button:hover{background:#3a2e1a}
+#boss{width:100%}
+.row{display:flex;align-items:center;gap:6px;margin:3px 0}.row label{width:92px;flex:none}.row input[type=range]{flex:1;min-width:0}.row output{width:52px;text-align:right;color:#ffd878}
+#boss-info{font-size:11px;color:#bfae88;margin-top:4px}#boss-info i{color:#8a7c60}
+#stats div{display:flex;gap:6px;padding:1px 0}#stats span{width:72px;flex:none;color:#a89870}
+#hpbar{height:6px;background:#3a2a1a;border-radius:3px;overflow:hidden;margin:4px 0}#hpfill{height:100%;background:linear-gradient(90deg,#c03020,#ff7040);width:100%}
+#feel-report,#feel-view,#feel-map{font-size:11px;margin-top:4px;word-break:break-all}.ok{color:#9fe08a}.bad{color:#ff8060}.warn{color:#e8c070}.json{color:#ffd060}.fb{color:#8a8070}
+#feel-view div{margin:2px 0}.legend{color:#8a8070}
+.keys{font-size:11px;color:#a89870}.keys b{color:#ffd878;font-weight:600}
+.note{font-size:10.5px;color:#7a6c50;margin-top:10px}
+#castbar{position:fixed;left:calc(50% - 165px);top:64px;transform:translateX(-50%);width:260px;display:none;z-index:6;text-align:center;font-size:12px;color:#ffc0a0}
+#castbar .bg{height:8px;background:rgba(60,20,10,.8);border:1px solid #c05030;border-radius:4px;overflow:hidden}#cast-fill{height:100%;background:#ff7040;width:0}
+#toast{position:fixed;left:calc(50% - 165px);top:22%;transform:translateX(-50%);z-index:8;font-size:18px;font-weight:700;text-shadow:0 2px 4px #000;opacity:0;transition:opacity .25s;pointer-events:none;white-space:nowrap}
+#cd{position:fixed;left:calc(50% - 165px);transform:translateX(-50%);bottom:40px;z-index:6;font-size:12px;color:#c8b080;text-shadow:0 1px 2px #000}
+#fts{position:fixed;inset:0;pointer-events:none;z-index:5}.ft{position:absolute;transform:translate(-50%,-50%);font-weight:700;font-size:14px;text-shadow:0 1px 2px #000}.ft.big{font-size:20px}
+#help{position:fixed;left:10px;top:10px;z-index:6;font-size:12px;color:#c8b080;background:rgba(18,14,9,.6);padding:6px 9px;border-radius:6px}
+#help b{color:#ffd878}
+/* —— 以下与 src/web/bellbeat.ts 的 HUD 同款（左移半个面板宽，避开右侧面板） —— */
+#bell-hud{position:fixed;left:calc(50% - 165px);bottom:70px;transform:translateX(-50%);z-index:6;pointer-events:none;display:none;width:440px}
+#bell-hud .bh-track{position:relative;height:26px;border-radius:13px;background:linear-gradient(90deg,rgba(40,28,10,.75),rgba(20,14,6,.45));border:1px solid rgba(255,208,96,.35);overflow:hidden}
+#bell-hud .bh-judge{position:absolute;left:16%;top:2px;bottom:2px;width:4px;margin-left:-2px;border-radius:2px;background:#ffd060;box-shadow:0 0 8px #ffb020}
+#bell-hud .bh-win{position:absolute;left:16%;top:0;bottom:0;background:rgba(255,208,96,.16);transform:translateX(-50%)}
+#bell-hud .bh-m{position:absolute;top:50%;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50% 50% 40% 40%;background:#c8a050;box-shadow:0 0 4px #ffb020;opacity:.9}
+#bell-hud .bh-m.ac{width:16px;height:16px;margin:-8px 0 0 -8px;background:#ffd878;box-shadow:0 0 10px #ffc040}
+#bell-hud .bh-m.hit{background:#fff6d0;box-shadow:0 0 14px #fff}
+#bell-hud .bh-row{display:flex;align-items:center;justify-content:center;gap:6px;margin-bottom:5px}
+#bell-hud .bh-c{width:16px;height:16px;transform:rotate(45deg);border:1px solid rgba(255,208,96,.6);background:rgba(30,20,8,.6)}
+#bell-hud .bh-c.on{background:#ffd060;box-shadow:0 0 8px #ffb020}
+#bell-hud.full .bh-c.on{animation:bhpulse .6s infinite alternate}
+#bell-hud .bh-btn{margin-left:8px;padding:1px 8px;border-radius:9px;font-size:12px;color:#2a1a04;background:#ffd060;display:none;pointer-events:auto;cursor:pointer;box-shadow:0 0 10px #ffb020}
+#bell-hud.full .bh-btn{display:block}
+#bell-hud .bh-info{position:absolute;right:8px;top:4px;font-size:11px;color:rgba(255,230,170,.75)}
+#bell-perfect{position:fixed;left:calc(50% - 165px);top:34%;transform:translate(-50%,-50%);z-index:7;pointer-events:none;font-size:44px;font-weight:900;letter-spacing:4px;color:#ffe48a;text-shadow:0 0 12px #ffb020,0 2px 0 #7a4a00;opacity:0}
+#bell-perfect small{display:block;text-align:center;font-size:14px;letter-spacing:1px;color:#fff0c0}
+#bell-perfect.go{animation:bhperf .75s ease-out}
+@keyframes bhpulse{from{filter:brightness(1)}to{filter:brightness(1.8)}}
+@keyframes bhperf{0%{opacity:0;transform:translate(-50%,-50%) scale(1.6)}15%{opacity:1;transform:translate(-50%,-50%) scale(1)}70%{opacity:1}100%{opacity:0;transform:translate(-50%,-60%) scale(1.05)}}
+</style></head><body>
+<canvas id="cv"></canvas>
+<div id="fts"></div>
+<div id="help"><b>WASD</b> 移动 · <b>空格</b> 翻滚 · <b>左键</b> 普攻 · <b>右键</b> 重击 · <b>V</b> 钟鸣爆发 · <b>R</b> 重开<br>拍点（金环收到最小 / 时间轴钟铃到金线）上翻滚或重击命中 = PERFECT</div>
+<div id="toast"></div>
+<div id="castbar"><div id="cast-name"></div><div class="bg"><div id="cast-fill"></div></div></div>
+<div id="cd"></div>
+<div id="bell-hud"><div class="bh-row" id="bh-row"><div class="bh-btn" id="bh-btn">V · 钟鸣爆发</div></div><div class="bh-track" id="bh-track"><div class="bh-win" id="bh-win"></div><div class="bh-judge"></div><div class="bh-info" id="bh-info"></div></div></div>
+<div id="bell-perfect"></div>
+<div id="panel">
+  <h1>节拍训练场</h1><div class="sub">暗岩传说 · 钟鸣节拍战 · 规则为游戏真实代码（core/BellBeat 等）</div>
+  <h2>首领（<span id="boss-n"></span> 条节拍表）</h2>
+  <select id="boss"></select>
+  <div id="boss-info"></div>
+  <h2>参数（实时生效）</h2>
+  <div class="row"><label>难度 / 窗口</label><select id="diff"><option value="normal">普通 · 200ms（±100）</option><option value="heroic">英雄及以上 · 150ms（±75）</option></select></div>
+  <div class="row"><label>BPM 倍率</label><input type="range" id="bpm" min="0.5" max="1.5" step="0.05"><output id="bpm-v"></output></div>
+  <div class="row"><label>完美顿帧倍率</label><input type="range" id="stop" min="0" max="4" step="0.1"><output id="stop-v"></output></div>
+  <div class="row"><label>完美震屏倍率</label><input type="range" id="shake" min="0" max="4" step="0.1"><output id="shake-v"></output></div>
+  <div class="row"><label>处决加成</label><input type="range" id="exec" min="0" max="1" step="0.05"><output id="exec-v"></output></div>
+  <div class="row"><label>完美重击加成</label><input type="range" id="heavy" min="0" max="0.5" step="0.01"><output id="heavy-v"></output></div>
+  <div class="row"><label>重击冷却</label><input type="range" id="hcd" min="0.5" max="10" step="0.5"><output id="hcd-v"></output></div>
+  <div class="row"><label><input type="checkbox" id="quant"> 首领出招对齐拍点</label><label><input type="checkbox" id="mute"> 静音</label><button id="restart">重开 (R)</button></div>
+  <h2>实时统计</h2>
+  <div id="hpbar"><div id="hpfill"></div></div>
+  <div id="stats"></div>
+  <h2>技能手感 JSON</h2>
+  <div class="keys">把编辑器导出的 JSON <b>拖进窗口</b>，或 <input type="file" id="feel-file" accept=".json,application/json" style="width:160px"> <button id="feel-sample">草案示例</button> <button id="feel-clear">清空</button></div>
+  <div id="feel-report" class="sub">未读取：左键 = 英勇打击 slash，右键 = 雷霆一击 thunderclap，手感全部为游戏现有值</div>
+  <div id="feel-map"></div>
+  <div id="feel-view"></div>
+  <div class="note">训练场说明：玩家不死、伤害按「理想打法约 60 秒击杀」缩放；重击冷却默认 2 秒（实战雷霆一击 10 秒）；不刷小怪；资料片 / 脚本首领只用它们的节拍表，机制是训练场通用 4 招。URL：?boss=&amp;diff=normal|heroic&amp;bpm=1.2&amp;off=（同游戏开关）</div>
+</div>
+<script>/*__ARENA_JS__*/</script>
+</body></html>
