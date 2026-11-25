@@ -11,7 +11,8 @@ import { BELL, BELL_RULES, BeatClock, BeatTick, BellBeatFight, BellBeatTable, Be
 import { BossBrain, BossDef, BossIntent } from '../src/core/BossBrain';
 import { CombatUnit, CombatWorld, EffectSystem, Faction, Pos, StatusSet } from '../src/core/Combat';
 import { DodgeRoll } from '../src/core/Dodge';
-import { FEEL_TABLE, HitFeel } from '../src/core/HitFeel';
+import { FEEL_TABLE, HitFeel, slowCurve } from '../src/core/HitFeel';
+import { BELL_CAM, bellBouncePose, blurOf, camWeight } from '../src/core/BellCam';   // 11-25 战斗特写（同游戏数值 / 曲线）
 import { SKILL_FEEL, ResolvedFeel } from '../src/core/SkillFeel';
 import type { Element, ResolvedSkill, SkillDef } from '../src/core/types';
 import { BELL_BEATS, RAID_BELL_BEATS } from '../src/data/bell_beats';
@@ -138,11 +139,13 @@ function goldBurstAt(p: Pos, r: number) {
   sparks({ x: p.x, y: 0.8, z: p.z }, 22, 6, 1.2, GOLD2, 0.45);
 }
 let bellGeo: THREE.LatheGeometry | null = null;
-function bellGhost(p: Pos) {
+function bellGhost(p: Pos, bounce = false) {
   if (!bellOn('fx')) return;
   bellGeo ??= new THREE.LatheGeometry([[0.05, 2.2], [0.55, 2.15], [0.8, 1.95], [0.9, 1.5], [1.0, 0.9], [1.25, 0.35], [1.55, 0.05], [1.6, 0]].map(([x, y]) => new THREE.Vector2(x, y)), 40);
   const mat = new THREE.MeshBasicMaterial({ color: GOLD, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending });
   const m = new THREE.Mesh(bellGeo, mat); m.position.set(p.x, 5, p.z);
+  // 11-25 战斗特写 B：落下 → 压扁 → 弹回两下 → 淡出（同 web/bellbeat.ts，core/BellCam.ts bellBouncePose）
+  if (bounce) { live(m, 1.5, k => { const q = bellBouncePose(k), s0 = 1.35 + 0.35 * k; m.position.y = q.y; m.scale.set(s0 * q.sxz, s0 * q.sy, s0 * q.sxz); m.rotation.y += 0.015; mat.opacity = q.op * 0.6; }); return; }
   live(m, 1.3, k => { const e = 1 - Math.pow(1 - Math.min(1, k / 0.25), 3); m.position.y = 5 - 4.2 * e; m.scale.setScalar(1.6 + 1.4 * k); m.rotation.y += 0.02; mat.opacity = (k < 0.25 ? k / 0.25 : 1 - (k - 0.25) / 0.75) * 0.55; });
 }
 /** 命中范围示意（手感表 hitbox 改了能一眼看到） */
@@ -237,6 +240,53 @@ function ringFrame() {
   (ringI.material as THREE.MeshBasicMaterial).opacity = near ? 0.9 : idle ? 0.12 : 0.3;
 }
 
+// ---------------------------------------------------------------- 11-25 战斗特写（core/BellCam.ts；表现同 web/bellbeat.ts + web/radialblur.ts）
+// 径向模糊：训练场不走后期链，模糊那几帧把场景画进离屏目标，再用全屏片（12 采样 + 色调映射 / sRGB 输出）画到屏幕；强度 0 = 直接 renderer.render（与原来一致）
+const blur = (() => {
+  const mat = new THREE.ShaderMaterial({ uniforms: { tDiffuse: { value: null }, center: { value: new THREE.Vector2(0.5, 0.5) }, strength: { value: 0 }, aspect: { value: 1 } },
+    vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+    fragmentShader: `uniform sampler2D tDiffuse; uniform vec2 center; uniform float strength; uniform float aspect; varying vec2 vUv;
+void main(){ vec2 d = vUv - center; vec4 base = texture2D(tDiffuse, vUv); vec4 acc = base; float ws = 1.0;
+  for (int i = 1; i < 12; i++) { float t = float(i) / 11.0; float w = 1.0 - 0.65 * t; acc += texture2D(tDiffuse, vUv - d * strength * t) * w; ws += w; }
+  float m = smoothstep(0.04, 0.32, length(d * vec2(aspect, 1.0)) / max(aspect, 1.0));
+  gl_FragColor = mix(base, acc / ws, m);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`, depthTest: false, depthWrite: false });
+  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat); quad.frustumCulled = false;
+  const qs = new THREE.Scene(); qs.add(quad); const qc = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  let rt: THREE.WebGLRenderTarget | null = null; const size = new THREE.Vector2();
+  return {
+    render(strength: number, cx: number, cy: number) {
+      if (strength <= 1e-3) { if (rt) { rt.dispose(); rt = null; } renderer.render(scene, camera); return; }
+      renderer.getDrawingBufferSize(size);
+      if (!rt) rt = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType }); else if (rt.width !== size.x || rt.height !== size.y) rt.setSize(size.x, size.y);
+      renderer.setRenderTarget(rt); renderer.render(scene, camera); renderer.setRenderTarget(null);
+      const u = mat.uniforms; u.tDiffuse.value = rt.texture; u.strength.value = strength; u.center.value.set(cx, cy); u.aspect.value = size.x / Math.max(1, size.y);
+      renderer.render(qs, qc);
+    },
+  };
+})();
+/** B：钟鸣爆发镜头（真实时间计时；不改输入 / 移动方向，结束回到跟随机位） */
+let burstCam: { t0: number } | null = null;
+function startBurstCam() { burstCam = { t0: performance.now() }; feel.slowMo(BELL_CAM.camSlowHold, BELL_CAM.camSlowScale, BELL_CAM.camSlowIn, BELL_CAM.camSlowOut, 'burst'); }
+const _p0 = new THREE.Vector3(), _q0 = new THREE.Quaternion(), _b = new THREE.Vector3(), _p1 = new THREE.Vector3(), _m = new THREE.Matrix4(), _q1 = new THREE.Quaternion(), _up = new THREE.Vector3(0, 1, 0), _pj = new THREE.Vector3();
+const FOV0 = 50;
+function burstCamFrame() {
+  camera.fov = FOV0;
+  if (!burstCam) { camera.updateProjectionMatrix(); return; }
+  const t = (performance.now() - burstCam.t0) / 1000, w = camWeight(t);
+  if (t >= BELL_CAM.camDur) { burstCam = null; camera.updateProjectionMatrix(); return; }
+  _p0.copy(camera.position); _q0.copy(camera.quaternion);
+  _b.set(boss.pos.x, entry.table.source === 'hand' ? 2.2 : 1.6, boss.pos.z);
+  const dist = _p0.distanceTo(_b), want = Math.min(dist, Math.max(BELL_CAM.camMinDist, dist * BELL_CAM.camNear));
+  _p1.copy(_p0).sub(_b).setLength(want).add(_b);
+  for (let L = want; L < dist && Math.hypot(_p1.x - player.pos.x, _p1.y - 1.2, _p1.z - player.pos.z) < BELL_CAM.camClear; L = Math.min(dist, L + 0.4)) _p1.copy(_p0).sub(_b).setLength(L).add(_b);
+  _m.lookAt(_p1, _b, _up); _q1.setFromRotationMatrix(_m);
+  camera.position.lerpVectors(_p0, _p1, w); camera.quaternion.slerpQuaternions(_q0, _q1, w);
+  camera.fov = FOV0 * (1 - (1 - BELL_CAM.camFov) * w); camera.updateProjectionMatrix();
+}
+
 // ---------------------------------------------------------------- 战斗状态
 const feel = new HitFeel({ shake: true, shakeIntensity: 1, hitStop: true });
 const dodge = new DodgeRoll();
@@ -265,6 +315,7 @@ const listener: BellListener = {
   onPerfect: (r: JudgeResult, echo, src) => {
     if (bellOn('hud')) showPerfect(bellOn('burst') ? `回响 ${echo}/${BELL_RULES.echoMax}` : (r.kind === 'dodge' ? '拍点翻滚' : '拍点重击'));
     bell(src.clock.table.tone ?? 'bronze', 0.12, 1.6, 1.5);
+    if (r.kind === 'dodge' && bellOn('slow')) feel.slowMo(BELL_CAM.slowHold, BELL_CAM.slowScale, BELL_CAM.slowIn, BELL_CAM.slowOut, 'dodge');   // 11-25 战斗特写 A（?off=bellslow）
     const heavy = r.kind === 'heavy', pp = heavy ? boss.getPos() : player.getPos();
     goldBurstAt(pp, heavy ? 4.5 : 3.2);
     if (bellOn('feel')) {
@@ -276,7 +327,8 @@ const listener: BellListener = {
   onEchoFull: src => { bell(src.clock.table.tone ?? 'bronze', 0.1, 2.2, 0.75); toast('回响已满：按 V 释放「钟鸣爆发」'); },
   onBurst: (center, radius, src) => {
     bell(src.clock.table.tone ?? 'bronze', 0.32, 3.2, 0.5); bell('deep', 0.2, 3.6, 0.5);
-    bellGhost(center);
+    if (bellOn('cam')) { bellGhost(src.unit.alive ? src.unit.getPos() : center, true); startBurstCam(); }   // 11-25 战斗特写 B（?off=bellcam）
+    else bellGhost(center);
     if (bellOn('fx')) {
       shockwave(center, radius, GOLD, 0.6, 0.12);
       setTimeout(() => shockwave(center, radius * 1.25, GOLD2, 0.7, 0.08), 160);
@@ -327,7 +379,7 @@ function startFight() {
   table = scaledTable(entry.table); clock = new BeatClock(table);
   (brain as unknown as { beat: BeatClock | null }).beat = BELL.on ? clock : null;
   fight = null; lastT = 0; fightT = 0; fightOn = false; killedAt = null; cast = null; lastDelta = null;
-  dodge.reset(); basicCd = 0; heavyCd = 0; feel.stop = 0; feel.shake = 0;
+  dodge.reset(); basicCd = 0; heavyCd = 0; feel.stop = 0; feel.shake = 0; feel.slow = null; burstCam = null;
   // 输出：理想打法约 60 秒击杀（普攻 0.8 秒 + 重击按「重击冷却」）
   dmgScale = entry.hp / 60 / (SKILLS.slash.stats.damage / Math.max(0.8, SKILLS.slash.stats.cooldown) + SKILLS.thunderclap.stats.damage / Math.max(0.5, P.heavyCd));
   buildBossMesh(entry);
@@ -418,8 +470,11 @@ function doAttack(heavyBtn: boolean) {
 let prevNow = performance.now();
 function frame(now: number) {
   const raw = Math.min(0.1, (now - prevNow) / 1000); prevNow = now;
+  if (paused) { prevNow = now; requestAnimationFrame(frame); return; }   // 截图工具定帧用（__arena.pause）
   const scale = feel.update(Math.min(0.05, raw), raw);
   const dt = Math.min(0.05, raw) * scale;
+  // 11-25 战斗特写：子弹时间只慢玩家 / 特效 / 镜头；首领、红圈、节拍时钟按「只含顿帧」的倍率（同游戏 main.ts bdt）。没有子弹时间时 bdt === dt
+  const bdt = Math.min(0.05, raw) * feel.beatScale, fxRaw = raw * (feel.slow ? scale / Math.max(1e-6, feel.beatScale) : 1);
   gameT += dt;
   // 玩家
   if (player.alive) {
@@ -433,9 +488,9 @@ function frame(now: number) {
     if (held.l) doAttack(false); if (held.r) doAttack(true);
   }
   // 首领（真实 BossBrain）
-  const it: BossIntent = brain.update(fightOn ? dt : 0, player);
+  const it: BossIntent = brain.update(fightOn ? bdt : 0, player);
   fx.update(dt);
-  if (it.moveDir && it.speed > 0) { boss.pos.x += it.moveDir.x * it.speed * dt; boss.pos.z += it.moveDir.z * it.speed * dt; }
+  if (it.moveDir && it.speed > 0) { boss.pos.x += it.moveDir.x * it.speed * bdt; boss.pos.z += it.moveDir.z * it.speed * bdt; }
   // 节拍源（和游戏一样从 bellActive() 取）
   const src: BellSource | null = BELL.on ? bellActive() : null;
   if (src && (!fight || fight.src !== src)) { src.diff = P.diff; fight = new BellBeatFight(src, listener); fight.windowOverride = P.winMs; lastT = src.clock.t; }
@@ -444,9 +499,9 @@ function frame(now: number) {
     fight.src.diff = P.diff; fight.windowOverride = P.winMs;
     const t = fight.clock.t; if (t < lastT) lastT = t;
     const crossed = t > lastT ? fight.clock.beats(lastT + 1e-9, t) : []; lastT = t;
-    fight.update(dt, crossed);
+    fight.update(bdt, crossed);
   }
-  if (fightOn && killedAt === null) fightT += dt;
+  if (fightOn && killedAt === null) fightT += bdt;
   if (!boss.alive && killedAt === null) { killedAt = fightT; feel.emit('bossKill'); bell(entry.table.tone ?? 'bronze', 0.3, 3, 0.5); toast(`击杀！用时 ${fightT.toFixed(1)} 秒（R 重开）`, '#ffe48a', 6); bMesh.visible = false; sparks({ x: boss.pos.x, y: 1.5, z: boss.pos.z }, 80, 8, 2, GOLD, 1.2, 0.4); }
   // 画面
   pMesh.position.set(player.pos.x, 0, player.pos.z); pMesh.rotation.y = Math.atan2(facing.x, facing.z);
@@ -454,14 +509,18 @@ function frame(now: number) {
   bMesh.position.set(boss.pos.x, 0, boss.pos.z);
   if (it.faceTo) bMesh.rotation.y = Math.atan2(it.faceTo.x - boss.pos.x, it.faceTo.z - boss.pos.z);
   if (bMat) { bMat.emissive.multiplyScalar(0.85); if (boss.status.isStunned && boss.alive) bMat.emissive.setHex(0x6a5010); }
-  for (const g of tele.values()) { const u = g.userData as { dur: number; t: number; grow: THREE.Mesh }; u.t += dt; u.grow.scale.setScalar(Math.min(1, u.t / u.dur)); }
-  for (let i = lives.length - 1; i >= 0; i--) { const L = lives[i]; L.t += raw; L.f(Math.min(1, L.t / L.dur), raw); if (L.t >= L.dur) { scene.remove(L.obj); lives.splice(i, 1); } }
+  for (const g of tele.values()) { const u = g.userData as { dur: number; t: number; grow: THREE.Mesh }; u.t += bdt; u.grow.scale.setScalar(Math.min(1, u.t / u.dur)); }
+  for (let i = lives.length - 1; i >= 0; i--) { const L = lives[i]; L.t += fxRaw; L.f(Math.min(1, L.t / L.dur), fxRaw); if (L.t >= L.dur) { scene.remove(L.obj); lives.splice(i, 1); } }   // 特效跟子弹时间一起慢（没有子弹时间 = raw，同原来）
   // 镜头：跟随 + 震屏（HitFeel.shake）+ 方向推（HitFeel.push）
   const sh = feel.shake * 0.35, push = feel.push * 0.35;
   camera.position.set(player.pos.x + (Math.random() - 0.5) * sh + feel.dirX * push, 15 + (Math.random() - 0.5) * sh, player.pos.z + 11 + (Math.random() - 0.5) * sh + feel.dirZ * push);
   camera.lookAt(player.pos.x + feel.dirX * push, 0.8, player.pos.z - 1 + feel.dirZ * push);
+  burstCamFrame();   // 11-25 战斗特写 B
   ringFrame(); hudFrame(); panelFrame(raw);
-  renderer.render(scene, camera);
+  // 11-25 战斗特写 A：径向模糊（中心 = 玩家胸口屏幕位置）
+  const bk = blurOf(feel.slow, slowCurve);
+  let bcx = 0.5, bcy = 0.5; if (bk > 0) { _pj.set(player.pos.x, 1.1, player.pos.z).project(camera); bcx = Math.min(0.85, Math.max(0.15, _pj.x * 0.5 + 0.5)); bcy = Math.min(0.85, Math.max(0.15, _pj.y * 0.5 + 0.5)); }
+  blur.render(bk, bcx, bcy);
   requestAnimationFrame(frame);
 }
 function resize() { const w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
@@ -507,6 +566,10 @@ slider('hcd', () => P.heavyCd, v => P.heavyCd = v, v => `${v.toFixed(1)} 秒`);
 $<HTMLInputElement>('mute').addEventListener('change', e => P.mute = (e.target as HTMLInputElement).checked);
 $<HTMLInputElement>('quant').checked = BELL.quant; $<HTMLInputElement>('quant').addEventListener('change', e => BELL.quant = (e.target as HTMLInputElement).checked);
 $('restart').addEventListener('click', e => { startFight(); (e.target as HTMLElement).blur(); });
+// 11-25 战斗特写两个勾选框（同游戏 ?off=bellslow / bellcam；游戏里是设置「战斗特写」一个开关管两档）
+$<HTMLInputElement>('cam-slow').checked = BELL.slow; $<HTMLInputElement>('cam-slow').addEventListener('change', e => { BELL.slow = (e.target as HTMLInputElement).checked; if (!BELL.slow && feel.slow?.tag === 'dodge') feel.slow = null; (e.target as HTMLElement).blur(); });
+$<HTMLInputElement>('cam-burst').checked = BELL.cam; $<HTMLInputElement>('cam-burst').addEventListener('change', e => { BELL.cam = (e.target as HTMLInputElement).checked; if (!BELL.cam) { burstCam = null; if (feel.slow?.tag === 'burst') feel.slow = null; } (e.target as HTMLElement).blur(); });
+let paused = false;
 
 let panelAcc = 0;
 function panelFrame(raw: number) {
@@ -583,5 +646,5 @@ $('feel-sample').addEventListener('click', () => loadFeelText(JSON.stringify({ f
 resize();
 startFight();
 try { const t = localStorage.getItem('arena_skillfeel'); if (t) loadFeelText(t, `${localStorage.getItem('arena_skillfeel_name') ?? '上次'}（自动恢复）`); else feelView(); } catch { feelView(); }
-(window as unknown as { __arena: unknown }).__arena = { P, BELL, BELL_RULES, get fight() { return fight; }, get boss() { return boss; }, get player() { return player; }, get clock() { return clock; }, start: startFight, loadFeel: (j: unknown, n = 'console') => loadFeelText(typeof j === 'string' ? j : JSON.stringify(j), n), roll: doRoll, attack: doAttack, burst: doBurst, BOSSES: BOSSES.map(b => b.key) };
+(window as unknown as { __arena: unknown }).__arena = { P, BELL, BELL_RULES, get fight() { return fight; }, get boss() { return boss; }, get player() { return player; }, get clock() { return clock; }, start: startFight, loadFeel: (j: unknown, n = 'console') => loadFeelText(typeof j === 'string' ? j : JSON.stringify(j), n), roll: doRoll, attack: doAttack, burst: doBurst, BOSSES: BOSSES.map(b => b.key), feel, BELL_CAM, get burstCam() { return burstCam; }, set pause(v: boolean) { paused = v; }, get pause() { return paused; } };
 requestAnimationFrame(frame);
