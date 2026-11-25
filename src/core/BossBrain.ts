@@ -10,6 +10,8 @@
 import { CombatUnit, Pos } from './Combat';
 import { EnemyBrain, EnemyConfig, AIIntent } from './EnemyBrain';
 import { EffectDef, Element } from './types';
+import { BELL, BeatClock, BellSource, alignLead, bellDisengage, bellEngage, maxWaitFor, newQuantStat } from './BellBeat';   // 11-25 钟鸣节拍战（?off=bellbeat 全关；?off=bellquant 只关出招对齐）
+import { bellTableForBoss } from '../data/bell_beats';
 
 export type BossAbility =
   | { id: string; kind: 'groundSlam'; name: string; cooldown: number; telegraph: number; radius: number; damage: number; element: Element; count?: number; spread?: number; atSelf?: boolean }
@@ -69,11 +71,18 @@ export class BossBrain {
   phaseIndex = 0;
   private cds = new Map<string, number>();
   private gcd = 3;                                // 开场 3 秒后才放第一个机制
-  private casting: { ab: BossAbility & { kind: 'cast' }; elapsed: number } | null = null;
+  private casting: { ab: BossAbility & { kind: 'cast' }; elapsed: number; dur: number } | null = null;
   private lockout = 0;                            // 被打断后的硬直
   private telegraphs: Telegraph[] = [];
   private zones: PoisonZone[] = [];
   private inCombat = false;
+  /** 11-25 钟鸣节拍战：本首领的钟声时钟（?off=bellbeat 时为 null，行为与原版逐帧一致） */
+  readonly beat: BeatClock | null;
+  /** 出招量化统计（模拟 / 调试） */
+  readonly quant = newQuantStat();
+  private bellSrc: BellSource | null = null;
+  /** 已选中、正在等拍点的机制（等待上限 = 该招冷却的 15%） */
+  private pendingAb: { ab: BossAbility; waited: number } | null = null;
 
   constructor(
     private self: CombatUnit,
@@ -86,6 +95,7 @@ export class BossBrain {
   ) {
     const cfg = { ...def.config, patrolRadius: 0 };   // Boss 不巡逻，站桩等人
     this.base = new EnemyBrain(self, spawn, cfg, (t, dmg) => this.hit(t, dmg * this.phase.damageMul!, 'physical'), rng);
+    this.beat = BELL.on ? new BeatClock(bellTableForBoss(def)) : null;
   }
 
   get phase(): BossPhase { return { damageMul: 1, speedMul: 1, ...this.def.phases[this.phaseIndex] }; }
@@ -113,13 +123,14 @@ export class BossBrain {
     this.updateTelegraphs(dt, player);
     this.updateZones(dt, player);
 
-    if (!this.self.alive) return { ...this.idle('dead'), casting: null, phaseIndex: this.phaseIndex };
+    if (!this.self.alive) { if (this.bellSrc) { bellDisengage(this.beat); this.bellSrc = null; } return { ...this.idle('dead'), casting: null, phaseIndex: this.phaseIndex }; }
+    if (this.beat && this.inCombat) this.beat.update(dt);   // 钟声时钟跟首领同一时间轴（顿帧 / 时停一起慢）
 
     // 读条中：站定，不移动不近战
     if (this.casting) {
       this.casting.elapsed += dt;
       const ab = this.casting.ab;
-      if (this.casting.elapsed >= ab.castTime) {
+      if (this.casting.elapsed >= this.casting.dur) {
         this.casting = null;
         this.cds.set(ab.id, ab.cooldown);
         if (player?.alive) this.hit(player, ab.damage * this.phase.damageMul!, ab.element, ab.effect);
@@ -129,9 +140,9 @@ export class BossBrain {
         }
         this.events.onCastEnd?.(ab.name, true);
       }
-      const c = this.casting as { ab: BossAbility & { kind: 'cast' }; elapsed: number } | null;
+      const c = this.casting as { ab: BossAbility & { kind: 'cast' }; elapsed: number; dur: number } | null;
       return { ...this.idle('attack'), faceTo: player?.getPos() ?? null,
-        casting: c ? { name: c.ab.name, progress: c.elapsed / c.ab.castTime } : { name: ab.name, progress: 1 }, phaseIndex: this.phaseIndex };
+        casting: c ? { name: c.ab.name, progress: c.elapsed / c.dur } : { name: ab.name, progress: 1 }, phaseIndex: this.phaseIndex };
     }
 
     const intent = this.base.update(dt, player);
@@ -140,14 +151,18 @@ export class BossBrain {
     // 进入/离开战斗
     const fighting = intent.state === 'chase' || intent.state === 'attack';
     if (intent.state === 'leash' && this.inCombat) this.reset();
-    if (fighting && !this.inCombat) { this.inCombat = true; this.events.onEngage?.(); }
+    if (fighting && !this.inCombat) {
+      this.inCombat = true;
+      if (this.beat) { this.beat.reset(); this.bellSrc = bellEngage({ key: this.def.name, clock: this.beat, unit: this.self, quant: this.quant }); }
+      this.events.onEngage?.();
+    }
 
     if (this.inCombat && fighting) {
       this.checkPhase();
       this.lockout = Math.max(0, this.lockout - dt);
       this.gcd = Math.max(0, this.gcd - dt);
       for (const [k, v] of this.cds) this.cds.set(k, Math.max(0, v - dt));
-      if (this.gcd <= 0 && this.lockout <= 0 && !this.self.status.isStunned && player) this.tryAbility(player);
+      if (this.gcd <= 0 && this.lockout <= 0 && !this.self.status.isStunned && player) this.tryAbility(player, dt);
     }
     return { ...intent, casting: null, phaseIndex: this.phaseIndex };
   }
@@ -160,20 +175,41 @@ export class BossBrain {
     while (this.phaseIndex + 1 < this.def.phases.length && hpPct <= this.def.phases[this.phaseIndex + 1].hpBelow) {
       this.phaseIndex++;
       const ph = this.phase;
+      this.beat?.setPhase(this.phaseIndex);
       this.events.onPhase?.(ph, this.phaseIndex);
       if (ph.onEnter) { const ab = this.ability(ph.onEnter); if (ab) this.use(ab, null); }
       this.gcd = 2;   // 转阶段给玩家喘口气
     }
   }
 
-  private tryAbility(player: CombatUnit) {
-    const ready = this.phase.abilities.map(id => this.ability(id)).filter((a): a is BossAbility => !!a && (this.cds.get(a.id) ?? 0) <= 0);
-    if (!ready.length) return;
-    this.use(ready[Math.floor(this.rng() * ready.length)], player);
+  private tryAbility(player: CombatUnit, dt = 0) {
+    // 11-25 钟鸣节拍：已选中的机制在等拍点（阶段换掉了这招就作废重选）
+    if (this.pendingAb && !this.phase.abilities.includes(this.pendingAb.ab.id)) this.pendingAb = null;
+    let ab: BossAbility;
+    if (this.pendingAb) ab = this.pendingAb.ab;
+    else {
+      const ready = this.phase.abilities.map(id => this.ability(id)).filter((a): a is BossAbility => !!a && (this.cds.get(a.id) ?? 0) <= 0);
+      if (!ready.length) return;
+      ab = ready[Math.floor(this.rng() * ready.length)];
+    }
+    let lead: number | undefined;
+    if (this.beat && BELL.quant) {
+      // 出招对齐拍点：红圈落地 / 读条完成那一刻落在拍上（前摇伸缩 ±15%）；本帧对不上就等，最多等该招冷却的 15%
+      const base = ab.kind === 'groundSlam' ? ab.telegraph : ab.kind === 'cast' ? ab.castTime : 0;
+      const plan = alignLead(this.beat, this.beat.t, base, undefined, Math.max(0.02, dt * 1.05));   // 立即生效的招式：本帧刚过拍（容差一帧）
+      const w = this.pendingAb?.waited ?? 0;
+      if (!plan && w + dt <= maxWaitFor(ab.cooldown)) { this.pendingAb = { ab, waited: w + dt }; return; }
+      const q = this.quant; q.n++;
+      q.maxWaitRatio = Math.max(q.maxWaitRatio, ab.cooldown > 0 ? w / ab.cooldown : 0);
+      if (plan) { lead = base > 0 ? plan.lead : undefined; q.maxStretchErr = Math.max(q.maxStretchErr, Math.abs(plan.stretch - 1)); q.maxImpactErrMs = Math.max(q.maxImpactErrMs, Math.abs(this.beat.nearest(this.beat.t + plan.lead).delta) * 1000); }
+      else q.unaligned++;
+    }
+    this.pendingAb = null;
+    this.use(ab, player, lead);
     this.gcd = this.def.globalCooldown;
   }
 
-  private use(ab: BossAbility, player: CombatUnit | null) {
+  private use(ab: BossAbility, player: CombatUnit | null, lead?: number) {
     switch (ab.kind) {
       case 'groundSlam': {
         this.cds.set(ab.id, ab.cooldown);
@@ -183,15 +219,16 @@ export class BossBrain {
           // 第一个圈在玩家脚下（或 Boss 自身），其余随机散开
           const a = this.rng() * Math.PI * 2, r = i === 0 ? 0 : (ab.spread ?? 4) * (0.5 + this.rng() * 0.5);
           const pos = { x: center.x + Math.cos(a) * r, z: center.z + Math.sin(a) * r };
-          const t: Telegraph = { id: telegraphSeq++, pos, radius: ab.radius, remaining: ab.telegraph, ability: ab };
+          const tl = lead ?? ab.telegraph;
+          const t: Telegraph = { id: telegraphSeq++, pos, radius: ab.radius, remaining: tl, ability: ab };
           this.telegraphs.push(t);
-          this.events.onTelegraph?.(t.id, pos, ab.radius, ab.telegraph, ab.name);
+          this.events.onTelegraph?.(t.id, pos, ab.radius, tl, ab.name);
         }
         break;
       }
       case 'cast':
-        this.casting = { ab, elapsed: 0 };
-        this.events.onCastStart?.(ab.name, ab.castTime);
+        this.casting = { ab, elapsed: 0, dur: lead ?? ab.castTime };
+        this.events.onCastStart?.(ab.name, this.casting.dur);
         break;
       case 'summon':
         this.cds.set(ab.id, ab.cooldown);
@@ -252,6 +289,8 @@ export class BossBrain {
   /** 脱战/团灭：回满血、回到第一阶段、清掉所有机制 */
   private reset() {
     this.inCombat = false;
+    this.pendingAb = null;
+    if (this.beat) { bellDisengage(this.beat); this.bellSrc = null; this.beat.reset(); }
     this.phaseIndex = 0;
     this.cds.clear();
     this.gcd = 3;

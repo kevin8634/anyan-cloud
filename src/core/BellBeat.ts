@@ -1,0 +1,297 @@
+// ========== 钟鸣节拍战（引擎无关，可在命令行测试） ==========
+// 设计（Rhett 11-25 定）：所有首领都上节拍——每个首领一条钟声节拍表（BPM / 拍点序列，按阶段可变），首领出招对齐拍点。
+//   判定：拍点前后的完美窗口内「翻滚」或「重击命中」= 完美，叠 1 层「回响」；满 5 层可释放「钟鸣爆发」：
+//   范围眩晕 + 首领 3 秒处决窗口（受伤加成）。落拍不惩罚。完美命中打击感放大（顿帧 ×1.5、震屏加强、钟鸣音、金色冲击波）。
+// 本文件只放规则与数值：节拍时钟、出招量化、判定、回响、爆发、处决窗口；画面 / 声音由表现层（web/bellbeat.ts）订阅事件实现。
+//
+// 开关（?off= 逗号列表，或 localStorage darkrock_cine_off；表现层读 URL 后调用 bellFlagsFromOff）：
+//   bellbeat   整个系统关掉 = 完全回到原行为（首领不量化、不判定、无 HUD / 音效 / 特效）
+//   bellquant  只关「首领出招对齐拍点」（判定 / HUD 照旧，首领按原节奏出招）
+//   bellburst  只关回响叠层与钟鸣爆发（仍判定、仍显示 PERFECT）
+//   bellfeel   只关完美命中的打击感放大
+//   bellhud    只关底部钟铃时间轴 / 回响格 / PERFECT 文字
+//   bellring   只关地面金环收缩提示
+//   bellsfx    只关钟声音效
+//   bellfx     只关完美金色冲击波与爆发演出（金钟虚影 + 冲击波）
+//   skillfeel  只关外部技能手感 JSON 读取层（core/SkillFeel.ts）
+import type { CombatUnit, Pos } from './Combat';
+
+// ---------------------------------------------------------------- 开关
+export interface BellFlags { on: boolean; quant: boolean; judge: boolean; burst: boolean; feel: boolean; hud: boolean; ring: boolean; sfx: boolean; fx: boolean; skillfeel: boolean }
+export const BELL_SUBFLAGS: Record<Exclude<keyof BellFlags, 'on' | 'judge'>, string> = {
+  quant: 'bellquant', burst: 'bellburst', feel: 'bellfeel', hud: 'bellhud', ring: 'bellring', sfx: 'bellsfx', fx: 'bellfx', skillfeel: 'skillfeel',
+};
+/** 全局开关（默认全开；命令行模拟 / 表现层按需改） */
+export const BELL: BellFlags = { on: true, quant: true, judge: true, burst: true, feel: true, hud: true, ring: true, sfx: true, fx: true, skillfeel: true };
+/** 按 ?off= 列表设开关：含 bellbeat → 全关；其余按子开关名逐项关 */
+export function bellFlagsFromOff(off: string | string[]) {
+  const list = (Array.isArray(off) ? off : off.split(',')).map(s => s.trim().toLowerCase()).filter(Boolean);
+  const all = !list.includes('bellbeat');
+  BELL.on = all; BELL.judge = all;
+  for (const [k, name] of Object.entries(BELL_SUBFLAGS)) (BELL as unknown as Record<string, boolean>)[k] = all && !list.includes(name);
+  return BELL;
+}
+export const bellOn = (k?: keyof BellFlags) => BELL.on && (k ? BELL[k] : true);
+
+// ---------------------------------------------------------------- 数值
+/** 完美窗口（总宽，毫秒；拍点前后各一半）。普通 = 200（±100）；英雄 / 史诗 / 噩梦 / 炼狱 / 资料片困难 = 150（±75） */
+export type BellDifficulty = 'normal' | 'heroic' | 'epic' | 'nightmare' | 'hell' | 'hard';
+export const BELL_WINDOW_MS: Record<BellDifficulty, number> = { normal: 200, heroic: 150, epic: 150, nightmare: 150, hell: 150, hard: 150 };
+export const BELL_RULES = {
+  echoMax: 5,             // 回响满层
+  burstRadius: 8,         // 钟鸣爆发范围（米，以玩家为圆心）
+  burstStun: 2,           // 范围内非免控单位眩晕（秒）
+  execSec: 3,             // 首领处决窗口（秒）：首领被钟声震住，不出招、不近战
+  execVuln: 0.3,          // 处决窗口受伤加成（+30%，走 StatusSet vuln，和恐惧易伤取高）
+  quantTol: 0.15,         // 出招量化：前摇 / 读条伸缩与等待都不超过原节奏的 ±15%
+  perfectStopMul: 1.5,    // 完美命中：顿帧 ×1.5
+  perfectShakeMul: 1.6,   // 完美命中：震屏 ×1.6
+  perfectStaggerMul: 1.5, // 完美命中：硬直倍率（预留给表现层 / 以后的受击硬直系统）
+};
+
+// ---------------------------------------------------------------- 节拍表
+/** 一段节拍：bpm + 一小节内的拍点位置（以拍为单位，0 ≤ x < bar；默认 0,1,…,bar-1）；accent = 重拍（钟声更响、HUD 更大） */
+export interface BeatSegment { bpm: number; bar?: number; seq?: number[]; accent?: number[] }
+export type BellTone = 'bronze' | 'deep' | 'cracked' | 'silver' | 'tide' | 'ember';
+export interface BellBeatTable {
+  key: string;              // 首领 key（BossBrain：BossDef.name；长副本 / 深渊脚本首领：RaidBossDef.id）
+  name: string;             // 显示名
+  phases: BeatSegment[];    // 按阶段索引；阶段数多于表长时用最后一段
+  tone?: BellTone;          // 钟声音色（表现层）
+  source: 'derived' | 'hand';   // derived = 按技能节奏自动推导；hand = 手写（钟系首领）
+  note?: string;
+}
+
+/** 按首领原有节奏推导：拍长取 0.55~0.95 秒内能整除「两次机制最小间隔」的那个，阶段越后越快（speedMul / 阶段序号） */
+export function deriveBeatTable(key: string, name: string, gcd: number, phases: { speedMul?: number }[] = [{}], tone: BellTone = 'bronze'): BellBeatTable {
+  const g = Math.max(1.2, gcd);
+  let best = 0.75, err = Infinity;
+  for (let n = 1; n <= 8; n++) { const p = g / n; if (p < 0.55 || p > 0.95) continue; const e = Math.abs(p - 0.75); if (e < err) { err = e; best = p; } }
+  const base = Math.round(60 / best);
+  return { key, name, tone, source: 'derived',
+    phases: (phases.length ? phases : [{}]).map((ph, i) => ({ bpm: Math.round(base * (ph.speedMul ?? 1) * (1 + 0.04 * i)), bar: 4, accent: [0] })) };
+}
+
+// ---------------------------------------------------------------- 节拍时钟
+export interface BeatTick { time: number; index: number; accent: boolean }
+export class BeatClock {
+  /** 开战后经过的时间（秒，跟首领同一时间轴：受顿帧 / 时停影响） */
+  t = 0;
+  phase = 0;
+  private anchor = 0;        // 当前段第 0 小节起点
+  private beatNo = 0;        // 已走过的拍数（HUD 用）
+  constructor(public readonly table: BellBeatTable) {}
+  get seg(): BeatSegment { const p = this.table.phases; return p[Math.min(this.phase, p.length - 1)] ?? { bpm: 80 }; }
+  get period() { return 60 / Math.max(20, this.seg.bpm); }
+  get bpm() { return this.seg.bpm; }
+  private get bar() { return Math.max(1, this.seg.bar ?? 4); }
+  private get seq() { const s = this.seg.seq; return s && s.length ? s : Array.from({ length: this.bar }, (_, i) => i); }
+
+  /** 换阶段：从下一拍起换新 bpm（下一拍 = 新段第 0 拍，节拍连续不跳） */
+  setPhase(i: number) {
+    if (i === this.phase) return;
+    const nb = this.nextBeat(this.t + 1e-4);
+    this.phase = i; this.anchor = nb;
+  }
+  reset() { this.t = 0; this.phase = 0; this.anchor = 0; this.beatNo = 0; }
+
+  /** [from, to] 内的拍点（含重拍标记） */
+  beats(from: number, to: number): BeatTick[] {
+    const out: BeatTick[] = [];
+    if (to < from) return out;
+    const p = this.period, L = this.bar * p, seq = this.seq, acc = this.seg.accent ?? [0];
+    // anchor 之前（刚换阶段）：仍按新段向前外推，换段那一拍之前的拍点不会再被查询到（量化只往后看）
+    let k = Math.floor((from - this.anchor) / L) - 1;
+    for (; ; k++) {
+      const b0 = this.anchor + k * L;
+      if (b0 > to + 1e-9) break;
+      for (const s of seq) { const time = b0 + s * p; if (time >= from - 1e-9 && time <= to + 1e-9) out.push({ time, index: k * seq.length + seq.indexOf(s), accent: acc.includes(s) }); }
+    }
+    return out.sort((a, b) => a.time - b.time);
+  }
+  nextBeat(after: number): number { const p = this.period * this.bar; const b = this.beats(after, after + p + 1e-6); return b.length ? b[0].time : after + this.period; }
+  prevBeat(before: number): number { const p = this.period * this.bar; const b = this.beats(before - p - 1e-6, before); return b.length ? b[b.length - 1].time : before - this.period; }
+  nearest(at: number): { time: number; delta: number } {
+    const a = this.prevBeat(at), b = this.nextBeat(at);
+    return at - a <= b - at ? { time: a, delta: at - a } : { time: b, delta: at - b };
+  }
+  /** 推进时间；返回这一步越过的拍点（(t, t+dt]） */
+  update(dt: number): BeatTick[] {
+    const t0 = this.t; this.t += Math.max(0, dt);
+    const crossed = dt > 0 ? this.beats(t0 + 1e-9, this.t) : [];
+    this.beatNo += crossed.length;
+    return crossed;
+  }
+  get count() { return this.beatNo; }
+}
+
+// ---------------------------------------------------------------- 出招量化
+export interface AlignPlan { lead: number; impact: number; stretch: number }
+/**
+ * 想在 now 起手、lead 秒后生效（红圈落地 / 读条完成；lead = 0 = 立即生效）的招式：
+ * 在 [lead×(1−tol), lead×(1+tol)] 里找一个拍点，找到就返回伸缩后的 lead；找不到返回 null（调用方等下一帧再试，等待上限另算）
+ * lead = 0 的招式（召唤 / 毒池）：只有本帧刚越过拍点时（slack 内，调用方传一帧时长）才返回
+ */
+export function alignLead(clock: BeatClock, now: number, lead: number, tol = BELL_RULES.quantTol, slack = 0.02): AlignPlan | null {
+  if (lead <= 1e-6) {
+    const prev = clock.prevBeat(now + 1e-6);
+    return now - prev <= slack ? { lead: 0, impact: now, stretch: 1 } : null;
+  }
+  const lo = now + lead * (1 - tol), hi = now + lead * (1 + tol);
+  const b = clock.beats(lo, hi);
+  if (!b.length) return null;
+  // 取离原落点最近的那一拍
+  const want = now + lead;
+  const best = b.reduce((x, y) => Math.abs(y.time - want) < Math.abs(x.time - want) ? y : x);
+  const L = best.time - now;
+  return { lead: L, impact: best.time, stretch: L / lead };
+}
+/** 已经设定的冷却（raid 脚本 ready()）：把「到期时刻」吸到 ±tol 内最近的拍点；没有拍点就保持原值 */
+export function snapDelay(clock: BeatClock, now: number, delay: number, tol = BELL_RULES.quantTol): number {
+  if (delay <= 1e-6) return delay;
+  const lo = now + delay * (1 - tol), hi = now + delay * (1 + tol);
+  const b = clock.beats(lo, hi);
+  if (!b.length) return delay;
+  const want = now + delay;
+  const best = b.reduce((x, y) => Math.abs(y.time - want) < Math.abs(x.time - want) ? y : x);
+  return best.time - now;
+}
+
+/** 量化统计（模拟 / 调试用）：每次出招的伸缩比、等待占原节奏比例、落点离拍误差 */
+export interface QuantStat { n: number; maxStretchErr: number; maxWaitRatio: number; maxImpactErrMs: number; unaligned: number }
+export const newQuantStat = (): QuantStat => ({ n: 0, maxStretchErr: 0, maxWaitRatio: 0, maxImpactErrMs: 0, unaligned: 0 });
+
+// ---------------------------------------------------------------- 判定
+export type PerfectKind = 'dodge' | 'heavy';
+export interface JudgeResult { perfect: boolean; deltaMs: number; beatTime: number; windowMs: number; kind: PerfectKind; dup?: boolean }
+export const windowFor = (d: BellDifficulty | undefined) => BELL_WINDOW_MS[d ?? 'normal'] ?? 200;
+export function judgeAt(clock: BeatClock, at: number, windowMs: number, kind: PerfectKind): JudgeResult {
+  const n = clock.nearest(at);
+  const deltaMs = n.delta * 1000;
+  return { perfect: Math.abs(deltaMs) <= windowMs / 2 + 1e-6, deltaMs, beatTime: n.time, windowMs, kind };
+}
+
+// ---------------------------------------------------------------- 首领登记（当前在打哪个首领的钟）
+export interface BellSource {
+  key: string;
+  clock: BeatClock;
+  /** 首领本体（处决窗口 / 爆发作用对象；双子类可给主体） */
+  unit: CombatUnit;
+  /** 难度（决定窗口）；不填由表现层按当前副本难度补 */
+  diff?: BellDifficulty;
+  /** 处决窗口回调（脚本首领：自己停机制；BossBrain 首领走 status 即可） */
+  onExec?(sec: number): void;
+  /** 量化统计 */
+  quant: QuantStat;
+  engagedAt: number;
+}
+let seqNo = 0;
+const sources: BellSource[] = [];
+/** 首领进入战斗时登记（BossBrain / 脚本首领各自调用）；同一个 clock 重复登记只刷新 */
+export function bellEngage(s: Omit<BellSource, 'engagedAt'>): BellSource {
+  const old = sources.find(x => x.clock === s.clock);
+  if (old) { Object.assign(old, s, { engagedAt: ++seqNo }); return old; }
+  for (let i = sources.length - 1; i >= 0; i--) if (sources[i].unit === s.unit) sources.splice(i, 1);   // 同一个首领换了大脑（重生 / 重开）：旧钟作废
+  const v: BellSource = { ...s, engagedAt: ++seqNo };
+  sources.push(v);
+  return v;
+}
+export function bellDisengage(clock: BeatClock | null | undefined) {
+  if (!clock) return;
+  const i = sources.findIndex(x => x.clock === clock);
+  if (i >= 0) sources.splice(i, 1);
+}
+/** 当前生效的节拍源：最近登记且还活着的首领（单人游戏同时只认一个钟） */
+export function bellActive(): BellSource | null {
+  for (let i = sources.length - 1; i >= 0; i--) if (!sources[i].unit.alive) sources.splice(i, 1);
+  let best: BellSource | null = null;
+  for (const s of sources) if (!best || s.engagedAt > best.engagedAt) best = s;
+  return best;
+}
+export function bellSources(): readonly BellSource[] { return sources; }
+export function bellClearAll() { sources.length = 0; }
+
+// ---------------------------------------------------------------- 一场首领战的玩家侧状态：判定、回响、爆发、处决
+export interface BellListener {
+  onBeat?(b: BeatTick, src: BellSource): void;
+  onPerfect?(r: JudgeResult, echo: number, src: BellSource): void;
+  onMiss?(r: JudgeResult, src: BellSource): void;
+  onEchoFull?(src: BellSource): void;
+  onBurst?(center: Pos, radius: number, src: BellSource): void;
+  onExecStart?(unit: CombatUnit, sec: number): void;
+  onExecEnd?(unit: CombatUnit): void;
+}
+export interface BellStats { judged: number; perfect: number; perfectDodge: number; perfectHeavy: number; judgedDodge: number; judgedHeavy: number; echoGained: number; echoFull: number; bursts: number; execSec: number }
+export const newBellStats = (): BellStats => ({ judged: 0, perfect: 0, perfectDodge: 0, perfectHeavy: 0, judgedDodge: 0, judgedHeavy: 0, echoGained: 0, echoFull: 0, bursts: 0, execSec: 0 });
+
+export class BellBeatFight {
+  echo = 0;
+  stats = newBellStats();
+  exec: { unit: CombatUnit; left: number } | null = null;
+  private lastPerfectBeat = -1e9;
+  private lastBeatKey = '';
+  constructor(public src: BellSource, public listener: BellListener = {}) {}
+  get clock() { return this.src.clock; }
+  get windowMs() { return windowFor(this.src.diff); }
+  get burstReady() { return bellOn('burst') && this.echo >= BELL_RULES.echoMax; }
+
+  /** 每帧：越过的拍点交给表现层；处决窗口倒计时（时钟本身由首领推进） */
+  update(dt: number, crossed: BeatTick[]) {
+    for (const b of crossed) this.listener.onBeat?.(b, this.src);
+    if (this.exec) {
+      this.exec.left -= dt; this.stats.execSec += Math.min(dt, Math.max(0, this.exec.left + dt));
+      if (this.exec.left <= 0 || !this.exec.unit.alive) { const u = this.exec.unit; this.exec = null; this.listener.onExecEnd?.(u); }
+    }
+  }
+
+  /** 翻滚 / 重击命中时调用；windowMs 不填 = 按难度；同一拍只算一次完美（防一拍多段技能刷层） */
+  judge(kind: PerfectKind, windowMs?: number): JudgeResult | null {
+    if (!bellOn('judge')) return null;
+    const r = judgeAt(this.clock, this.clock.t, windowMs ?? this.windowMs, kind);
+    this.stats.judged++; if (kind === 'dodge') this.stats.judgedDodge++; else this.stats.judgedHeavy++;
+    if (!r.perfect) { this.listener.onMiss?.(r, this.src); return r; }   // 落拍不惩罚
+    if (Math.abs(r.beatTime - this.lastPerfectBeat) < 1e-4 && this.lastBeatKey === kind) { r.dup = true; return r; }
+    this.lastPerfectBeat = r.beatTime; this.lastBeatKey = kind;
+    this.stats.perfect++; if (kind === 'dodge') this.stats.perfectDodge++; else this.stats.perfectHeavy++;
+    if (bellOn('burst') && this.echo < BELL_RULES.echoMax) {
+      this.echo++; this.stats.echoGained++;
+      if (this.echo >= BELL_RULES.echoMax) { this.stats.echoFull++; this.listener.onEchoFull?.(this.src); }
+    }
+    this.listener.onPerfect?.(r, this.echo, this.src);
+    return r;
+  }
+
+  /**
+   * 钟鸣爆发：消耗满层回响；范围内非免控敌人眩晕 + 打断，首领（当前节拍源）进入处决窗口：
+   * 眩晕（BossBrain / EnemyBrain 眩晕时不出招不近战）+ 受伤 +execVuln；脚本首领再走 onExec 停机制
+   */
+  burst(center: Pos, enemies: Iterable<CombatUnit>): boolean {
+    if (!this.burstReady) return false;
+    this.echo = 0; this.stats.bursts++;
+    const R = BELL_RULES;
+    for (const u of enemies) {
+      if (!u.alive || u.faction === 'player' || u === this.src.unit) continue;
+      const p = u.getPos();
+      if (Math.hypot(p.x - center.x, p.z - center.z) > R.burstRadius) continue;
+      if (!u.ccImmune) { u.status.add({ key: 'stun', kind: 'stun', remaining: R.burstStun, source: null }); u.onCC?.('stun', 'holy', null); }
+      u.onInterrupt?.();
+    }
+    const b = this.src.unit;
+    if (b.alive) {
+      b.onInterrupt?.();
+      b.status.add({ key: 'bell:exec', kind: 'stun', remaining: R.execSec, source: null });   // 直接加 status：首领免控（ccImmune）只挡技能效果，钟鸣处决例外
+      b.status.add({ key: 'vuln:bellexec', kind: 'vuln', remaining: R.execSec, percent: R.execVuln, source: null });
+      this.src.onExec?.(R.execSec);
+      this.exec = { unit: b, left: R.execSec };
+      this.listener.onExecStart?.(b, R.execSec);
+    }
+    this.listener.onBurst?.(center, R.burstRadius, this.src);
+    return true;
+  }
+}
+
+/** 量化等待上限：原节奏（该招冷却）的 15%，最多 3 秒（999 秒冷却的一次性招式不至于等太久）；等满还对不上拍就按原时机出招（记 unaligned） */
+export const maxWaitFor = (cooldown: number) => Math.min(3, Math.max(0, cooldown) * BELL_RULES.quantTol);
+
+// 命令行模拟用：环境变量 BELL_OFF=bellbeat（或子开关列表）——浏览器里没有 process，不生效
+{ const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env; if (env?.BELL_OFF) bellFlagsFromOff(env.BELL_OFF); }
