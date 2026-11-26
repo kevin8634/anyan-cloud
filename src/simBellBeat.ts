@@ -19,6 +19,7 @@ import { WORLD_BOSSES } from './data/world_bosses';
 import { RAID_BELL_BEATS, BELL_BEATS, bellTableForBoss } from './data/bell_beats';
 import { HitFeel } from './core/HitFeel';
 import { BELL_CAM } from './core/BellCam';
+import { BellScript } from './core/BellScript';
 
 declare const process: { argv: string[]; exitCode?: number };
 let fails = 0;
@@ -136,7 +137,7 @@ const ONLY1 = process.argv.includes('--fights');
 const PATIENCE = (() => { const a = process.argv.find(x => x.startsWith('--patience=')); return a ? +a.slice(11) : 3; })();
 if (PATIENCE !== 3) console.log(`（敏感度：踩拍型重击最多等 ${PATIENCE} 秒对判定拍）`);
 /** 11-26 新增统计（判定拍覆盖率等）：任一 11-26 新开关开着、或 --cov 时才打印——四个新开关全关时输出与 6c1524f 逐字节一致 */
-const EXT = process.argv.includes('--cov') || BELL.melee;
+const EXT = process.argv.includes('--cov') || BELL.melee || BELL.special;
 const covAgg: Record<string, { mech: number; mechCue: number; melee: number; meleeCue: number }> = {};
 let worstMStretch = 0, worstMWait = 0;
 // ---------------------------------------------------------------- 1. 一对一首领战
@@ -202,6 +203,76 @@ if (EXT) {
 check(avg(summary.rhythm.perf) > avg(summary.naive.perf), '踩拍打法完美率高于随手打法');
 console.log(`    踩拍 vs 随手 TTK：${avg(summary.rhythm.ttk).toFixed(1)}s vs ${avg(summary.naive.ttk).toFixed(1)}s（${avg(summary.rhythm.ttk) < avg(summary.naive.ttk) ? '踩拍更快' : '踩拍不比随手快'}）；逐首领踩拍更快 ${summary.rhythm.ttk.filter((x, i) => x < summary.naive.ttk[i]).length}/${summary.rhythm.ttk.length}`);
 if (BELL.cueonly) console.log(`    空滚（farm）比踩拍多回响 ${(avg(summary.farm.echo) - avg(summary.rhythm.echo)).toFixed(1)}/场（只判定出招拍：空拍翻滚不判定，空滚刷层已无意义）`);
+
+// ---------------------------------------------------------------- 11-26 脚本首领模型（web/raid.ts 跑不了 three.js：按各首领脚本的冷却 / 首次 / 落地前摇 / 推进排数抄一份，
+//   走与 raid.ts 同一份 core/BellScript 计时）。只统计判定拍覆盖率与提前量，不打伤害。条件简化：读条期间「!this.cast」类机制不放；阶段按时间均分。
+type RM = { id: string; cd: number | number[]; first: number; k: 'tele' | 'cast' | 'imm' | 'charge' | 'pull'; lead?: number; ts?: number[]; ph?: number; nc?: boolean };
+const RAID_MODEL: Record<string, RM[]> = {
+  gorak: [{ id: 'fissure', cd: [9, 7], first: 4, k: 'tele', ts: [0, 1, 2].map(i => 1.1 + i * 0.4) }],
+  twins: [{ id: 'pull', cd: 15, first: 8, k: 'pull', lead: 1.6 }],
+  samur: [{ id: 'rocks', cd: [6.5, 5], first: 3, k: 'tele', lead: 1.8 }, { id: 'charge', cd: 13, first: 7, k: 'charge', lead: 1.4 }],
+  priest: [{ id: 'erupt', cd: 8, first: 4, k: 'tele', lead: 1.6, nc: true }, { id: 'summon', cd: 30, first: 0, k: 'imm', ph: 1, nc: true }, { id: 'sac', cd: 30, first: 14, k: 'cast', lead: 6, nc: true }],
+  valkaz: [{ id: 'meteor', cd: [7, 7, 9], first: 5, k: 'tele', lead: 1.5 }, { id: 'wave', cd: 11, first: 6, k: 'tele', ts: [0, 1, 2, 3].map(r => 1.8 + r * 0.9), ph: 0 }, { id: 'collapse', cd: 7, first: 2, k: 'tele', lead: 2.2, ph: 1 }, { id: 'throne', cd: 20, first: 1, k: 'tele', lead: 4.5, ph: 2 }],
+  keeper: [{ id: 'dirt', cd: 9, first: 4, k: 'tele', lead: 1.6 }, { id: 'chain', cd: [18, 15], first: 7, k: 'imm' }],
+  vesra: [{ id: 'blizzard', cd: 7, first: 4, k: 'tele', lead: 1.5 }],
+  wyrm: [{ id: 'tail', cd: 6, first: 3, k: 'tele', lead: 0.9 }, { id: 'frost', cd: 8, first: 5, k: 'tele', lead: 1.5 }],
+  knights: [{ id: 'whirl', cd: 9, first: 6, k: 'tele', lead: 1.4 }, { id: 'charge', cd: 11, first: 8, k: 'tele', lead: 1.3 }],
+  ithran: [{ id: 'comet', cd: [7, 7, 5], first: 4, k: 'tele', lead: 1.5 }, { id: 'prison', cd: 22, first: 3, k: 'imm', ph: 1 }],
+  kasra: [{ id: 'burrow', cd: 16, first: 9, k: 'imm' }, { id: 'hatch', cd: 20, first: 0, k: 'imm', ph: 1 }, { id: 'sting', cd: 9, first: 5, k: 'tele', lead: 1.3 }],
+  rashid: [{ id: 'dyn', cd: 14, first: 6, k: 'tele', lead: 3 }, { id: 'blade', cd: 9, first: 4, k: 'tele', ts: [1, 2, 3, 4].map(k => 1.0 + k * 0.15) }],
+  setekh: [{ id: 'eye', cd: 22, first: 10, k: 'cast', lead: 3, nc: true }, { id: 'sand', cd: 6, first: 0, k: 'imm', ph: 1 }, { id: 'mummy', cd: 30, first: 0, k: 'imm', ph: 2 }, { id: 'slam', cd: 10, first: 5, k: 'tele', lead: 1.4, nc: true }],
+  warden: [{ id: 'slam', cd: 8, first: 4, k: 'tele', lead: 1.3 }],
+  trolls: [{ id: 'boulder', cd: 11, first: 5, k: 'tele', lead: 1.8 }, { id: 'smash', cd: 9, first: 7, k: 'tele', lead: 1.4 }],
+  urga: [{ id: 'totem', cd: 25, first: 6, k: 'imm' }, { id: 'lance', cd: 18, first: 10, k: 'cast', lead: 3, nc: true }, { id: 'nova', cd: 12, first: 8, k: 'tele', lead: 1.6, nc: true }, { id: 'storm', cd: 8, first: 2, k: 'tele', lead: 1.5, ph: 1 }],
+  holger: [{ id: 'stomp', cd: 10, first: 5, k: 'tele', lead: 1.6, nc: true }, { id: 'throw', cd: 20, first: 12, k: 'imm', nc: true }, { id: 'aval', cd: 14, first: 2, k: 'tele', lead: 1.7, ph: 1 }, { id: 'armor', cd: 30, first: 3, k: 'cast', lead: 5, ph: 2, nc: true }],
+  heart: [{ id: 'slam', cd: 8, first: 4, k: 'tele', lead: 1.3 }],
+  overseer: [{ id: 'whip', cd: 8, first: 4, k: 'tele', ts: [1, 2, 3, 4].map(k => 1.0 + k * 0.12) }, { id: 'workers', cd: 25, first: 8, k: 'imm' }],
+  golem: [{ id: 'hammer', cd: 9, first: 5, k: 'tele', lead: 1.4 }],
+  master: [{ id: 'pour', cd: 13, first: 5, k: 'tele', lead: 2.4, nc: true }, { id: 'wave', cd: 15, first: 9, k: 'tele', lead: 1.7 }, { id: 'minis', cd: 35, first: 0, k: 'imm', ph: 1 }],
+  statue: [{ id: 'slam', cd: 8, first: 4, k: 'tele', lead: 1.3 }],
+};
+/** 一场脚本首领模型（240 秒，60 帧）：返回覆盖率与判定拍提前量 */
+function raidModel(id: string, ms: RM[]) {
+  const tbl = RAID_BELL_BEATS[id];
+  const bs = new BellScript(() => true); const c = bs.clock = new BeatClock(tbl);
+  const cds: Record<string, number> = {}; const dt = 1 / 60, T = 240, nPh = tbl.phases.length;
+  let castUntil = -1, ph = 0;
+  const seen = new Set<number>(); let cueN = 0, early = 0;
+  for (let t = 0; t < T; t += dt) {
+    c.update(dt);
+    for (const k in cds) cds[k] = Math.max(0, cds[k] - dt);
+    const p2 = Math.min(nPh - 1, Math.floor(t / T * nPh)); if (p2 > ph) { ph = p2; c.setPhase(ph); bs.dropPlans(); }
+    const casting = c.t < castUntil;
+    for (const m of ms) {
+      if (m.ph !== undefined && (m.ph === 0 ? ph !== 0 : ph < m.ph)) continue;
+      if (m.nc && casting) continue;
+      const cd = Array.isArray(m.cd) ? m.cd[Math.min(ph, m.cd.length - 1)] : m.cd;
+      if (!bs.ready(cds, m.id, cd, m.first, BELL_MODEL_LEAD(m), false)) continue;
+      if (m.k === 'tele') { const ts = m.ts ? bs.seq(m.ts) : [m.lead!]; for (const x of ts) bs.snap(x, true); }
+      else if (m.k === 'cast') castUntil = c.t + bs.snap(m.lead!, true);
+      else if (m.k === 'charge') { const w = BELL.special ? bs.snap(1.4, true) : 1.4; const v = bs.snap(w, true); if (!BELL.special && Math.abs(v - 1.4) > 1e-6) bs.uncue(); }   // 特殊关：路径红圈吸了拍但起步仍在原 1.4 秒 = 不算对上
+      else if (m.k === 'pull') { if (BELL.special) castUntil = c.t + bs.snap(1.6, true); else castUntil = c.t + 1.6; }
+    }
+    bs.endScript();
+    for (const q of c.cues(c.t - 1, c.t + 30)) { const k = Math.round(q.time * 1000); if (seen.has(k)) continue; seen.add(k); cueN++; if ((q.time - q.at) / c.period >= 2 - 1e-3) early++; }
+  }
+  return { mech: bs.cov.mech, mechCue: bs.cov.mechCue, seq: bs.cov.seq, seqBeat: bs.cov.seqBeat, seqSame: bs.cov.seqSame, cueN, early, q: bs.quant };
+}
+/** 模型里每招带给 ready() 的 lead（与 raid.ts 调用处一致）：11-26 立即生效的机制 = 0，其余此时还不带（= 原行为） */
+const BELL_MODEL_LEAD = (m: RM): number | undefined => m.k === 'imm' ? 0 : undefined;
+if (EXT) {
+  console.log('\n  [11-26] 脚本首领模型（22 个 raid.ts 首领，各 240 秒；与 raid.ts 共用 core/BellScript）：');
+  let mech = 0, cue = 0, sq = 0, sb = 0, ss = 0, cn = 0, ce = 0, wst = 0, wwait = 0;
+  const rows: string[] = [];
+  for (const [id, ms] of Object.entries(RAID_MODEL)) {
+    const r = raidModel(id, ms); mech += r.mech; cue += r.mechCue; sq += r.seq; sb += r.seqBeat; ss += r.seqSame; cn += r.cueN; ce += r.early;
+    wst = Math.max(wst, r.q.maxStretchErr); wwait = Math.max(wwait, r.q.maxWaitRatio);
+    rows.push(`${id} ${pct(r.mechCue / Math.max(1, r.mech))}`);
+  }
+  for (let i = 0; i < rows.length; i += 6) console.log('    ' + rows.slice(i, i + 6).join('   '));
+  console.log(`    机制判定拍覆盖率 ${pct(cue / Math.max(1, mech))}（${cue}/${mech}）  推进红圈 ${sq} 排：落在拍上 ${pct(sb / Math.max(1, sq))}、与上一排挤在同一拍 ${pct(ss / Math.max(1, sq))}  判定拍 ${cn} 个，≥ 2 拍提前可见 ${pct(ce / Math.max(1, cn))}`);
+  check(wst <= BELL_RULES.quantTol + 1e-9 && wwait <= BELL_RULES.quantTol + 1e-9, `脚本首领：吸拍伸缩最大 ${pct(wst)}、等拍最长占冷却 ${pct(wwait)}（都 ≤ 15%）`);
+}
 
 if (ONLY1) { console.log(fails ? `\n${fails} 项未通过` : '\n全部通过'); if (fails) process.exitCode = 1; }
 else {
