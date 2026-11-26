@@ -6,6 +6,7 @@
 // 开关：?off=bellbeat 全关（不建 DOM、不建网格、不判定，首领也不量化）；子开关 bellquant / bellburst / bellfeel / bellhud / bellring / bellsfx / bellfx / skillfeel / bellheavy / bellwide（窗口回到 200 / 150）/ bellcueonly（每拍都判定）/ bellcue2（金环前 1 拍收缩、首领不提前定拍）
 //   / bellslow（完美翻滚子弹时间 + 径向模糊）/ bellcam（钟鸣爆发镜头特写）；设置「战斗特写」关 = 等同 bellslow + bellcam
 //   / 11-26 bellphase（钟声与配乐相位对齐：开战对齐 + 顿帧落后后在空档重新对齐）
+//   / 11-26 bellmeleesoft（近战软拍：时间轴软拍钟铃更小更淡、金环淡细一档、软拍 PERFECT 小一号；机制拍外观不变）
 import * as THREE from 'three';
 import type { Ctx, Enemy } from './main';
 import { BELL, BELL_RULES, BeatClock, BellBeatFight, BellListener, BellSource, BellTone, BeatTick, JudgeResult, bellActive, bellFlagsFromOff, bellOn, cueLeadBeats, setBellPhaseHook } from '../core/BellBeat';
@@ -67,6 +68,9 @@ function buildHud() {
 #bell-hud .bh-m.hit{background:#fff6d0;box-shadow:0 0 14px #fff}
 #bell-hud .bh-m.arm{background:#ffe9a0;box-shadow:0 0 12px #ffc040,0 0 0 2px rgba(255,220,120,.55);animation:bharm .25s infinite alternate}
 @keyframes bharm{from{filter:brightness(1)}to{filter:brightness(1.5)}}
+#bell-hud .bh-m.soft{width:9px;height:9px;margin:-4.5px 0 0 -4.5px;background:#a88a50;box-shadow:0 0 3px rgba(255,176,32,.5);opacity:.55}
+#bell-hud .bh-m.soft.arm{background:#d8c080;box-shadow:0 0 6px rgba(255,192,64,.6);animation:none;opacity:.75}
+#bell-hud .bh-m.soft.hit{background:#f0e4b8;box-shadow:0 0 8px #fff;opacity:.85}
 #bell-hud .bh-m.dim{width:4px;height:4px;margin:-2px 0 0 -2px;border-radius:50%;background:rgba(200,160,80,.45);box-shadow:none;opacity:.6}
 #bell-hud .bh-row{display:flex;align-items:center;justify-content:center;gap:6px;margin-bottom:5px}
 #bell-hud .bh-c{width:16px;height:16px;transform:rotate(45deg);border:1px solid rgba(255,208,96,.6);background:rgba(30,20,8,.6)}
@@ -78,10 +82,13 @@ function buildHud() {
 #bell-perfect{position:fixed;left:50%;top:34%;transform:translate(-50%,-50%);z-index:7;pointer-events:none;font-size:44px;font-weight:900;letter-spacing:4px;color:#ffe48a;text-shadow:0 0 12px #ffb020,0 2px 0 #7a4a00;opacity:0}
 #bell-perfect small{display:block;text-align:center;font-size:14px;letter-spacing:1px;color:#fff0c0}
 #bell-perfect.go{animation:bhperf .75s ease-out}
+#bell-perfect.soft{font-size:32px;letter-spacing:3px}
+#bell-perfect.soft small{font-size:12px}
 @keyframes bhpulse{from{filter:brightness(1)}to{filter:brightness(1.8)}}
 @keyframes bhperf{0%{opacity:0;transform:translate(-50%,-50%) scale(1.6)}15%{opacity:1;transform:translate(-50%,-50%) scale(1)}70%{opacity:1}100%{opacity:0;transform:translate(-50%,-60%) scale(1.05)}}
 html.phone #bell-hud{width:300px;bottom:calc(150px + var(--sab,0px))}
-html.phone #bell-perfect{font-size:30px}`;
+html.phone #bell-perfect{font-size:30px}
+html.phone #bell-perfect.soft{font-size:22px}`;
   document.head.appendChild(css);
   const root = document.createElement('div'); root.id = 'bell-hud';
   const row = document.createElement('div'); row.className = 'bh-row';
@@ -117,8 +124,9 @@ function hudFrame(src: BellSource | null) {
     m.style.display = x < -0.02 || x > 1.02 ? 'none' : 'block';
     m.style.left = `${(x * 100).toFixed(2)}%`;
     const cue = !cueOnly || c.isCue(b.time);
+    const soft = cue && cueOnly && c.isSoft(b.time);   // 11-26 近战软拍（?off=bellmeleesoft）：更小更淡，不脉动
     // 判定拍进入提前提示范围（和金环开始收缩同一刻）= arm（亮起脉动）
-    m.className = !cue ? 'bh-m dim' : `bh-m${b.accent || cueOnly ? ' ac' : ''}${cueOnly && b.time - t <= armT && b.time > t ? ' arm' : ''}${Math.abs(b.time - t) * 1000 <= fight!.windowMs / 2 ? ' hit' : ''}`;
+    m.className = !cue ? 'bh-m dim' : soft ? `bh-m soft${b.time - t <= armT && b.time > t ? ' arm' : ''}${Math.abs(b.time - t) * 1000 <= fight!.windowMs / 2 ? ' hit' : ''}` : `bh-m${b.accent || cueOnly ? ' ac' : ''}${cueOnly && b.time - t <= armT && b.time > t ? ' arm' : ''}${Math.abs(b.time - t) * 1000 <= fight!.windowMs / 2 ? ' hit' : ''}`;
   });
   hud.cells.forEach((cell, i) => cell.classList.toggle('on', i < fight!.echo));
   hud.root.classList.toggle('full', fight.burstReady);
@@ -126,30 +134,30 @@ function hudFrame(src: BellSource | null) {
   const info = `${c.bpm} BPM`;
   if (hud.info.textContent !== info) hud.info.textContent = info;
 }
-function showPerfect(sub: string) {
+function showPerfect(sub: string, soft = false) {
   if (!hud) return;
   const el = hud.perfect;
   el.innerHTML = `PERFECT<small>${sub}</small>`;
-  el.classList.remove('go'); void el.offsetWidth; el.classList.add('go');
+  el.classList.remove('go'); el.classList.toggle('soft', soft); void el.offsetWidth; el.classList.add('go');
 }
 function hideHud() { if (hud) hud.root.style.display = 'none'; if (ring) { ring.outer.visible = false; ring.inner.visible = false; } }
 
 // ---------------------------------------------------------------- 地面金环收缩
-let ring: { outer: THREE.Mesh; inner: THREE.Mesh } | null = null;
+let ring: { outer: THREE.Mesh; inner: THREE.Mesh; gHard: THREE.BufferGeometry; gSoft: THREE.BufferGeometry } | null = null;
 function ringFrame(src: BellSource | null) {
   if (!bellOn('ring') || !src || !CX.player) { if (ring) { ring.outer.visible = false; ring.inner.visible = false; } return; }
   if (!ring) {
     const outer = M.makeRing(GOLD, 0.7), inner = M.makeRing(GOLD2, 0.35);
     outer.renderOrder = inner.renderOrder = 5;
-    CX.scene.add(outer, inner); ring = { outer, inner };
+    CX.scene.add(outer, inner); ring = { outer, inner, gHard: outer.geometry, gSoft: new THREE.RingGeometry(0.95, 1, 48) };   // 11-26 软拍：细一档的外环
   }
   const c = src.clock, t = c.t, p = c.period, half = (fight?.windowMs ?? 300) / 2000;
-  let k: number, near: boolean, idle = false;
+  let k: number, near: boolean, idle = false, soft = false;
   if (bellOn('cueonly')) {
     // 11-25 只判定出招拍：金环只为判定拍收缩（拍前 1 拍开始，到拍点收到最小）；没有临近的判定拍 = 外环隐藏、内环淡显
     const nc = c.nextCue(t - half), lead = p * cueLeadBeats();   // 11-25 提前 2 拍（?off=bellcue2 → 1 拍）
     near = !!nc && Math.abs(nc.time - t) <= half;
-    if (nc && nc.time - t <= lead) k = Math.min(1, Math.max(0, (nc.time - t) / lead));
+    if (nc && nc.time - t <= lead) { k = Math.min(1, Math.max(0, (nc.time - t) / lead)); soft = nc.soft; }   // 11-26 近战软拍：淡细一档（?off=bellmeleesoft 时 soft 恒 false）
     else { k = 1; idle = !near; }
   } else {
     const nb = c.nextBeat(t);
@@ -162,8 +170,9 @@ function ringFrame(src: BellSource | null) {
   ring.outer.position.set(pp.x, pp.y + 0.07, pp.z); ring.inner.position.set(pp.x, pp.y + 0.06, pp.z);
   ring.outer.scale.setScalar(R0 + (R1 - R0) * k); ring.inner.scale.setScalar(R0);
   const om = ring.outer.material as THREE.MeshBasicMaterial, im = ring.inner.material as THREE.MeshBasicMaterial;
-  om.opacity = near ? 1 : 0.25 + 0.55 * (1 - k);
-  im.opacity = near ? 0.9 : idle ? 0.12 : 0.3;
+  const g = soft ? ring.gSoft : ring.gHard; if (ring.outer.geometry !== g) ring.outer.geometry = g;
+  om.opacity = (near ? 1 : 0.25 + 0.55 * (1 - k)) * (soft ? 0.45 : 1);
+  im.opacity = (near ? 0.9 : idle ? 0.12 : 0.3) * (soft ? 0.6 : 1);
 }
 
 // ---------------------------------------------------------------- 演出
@@ -298,7 +307,7 @@ const listener: BellListener = {
   },
   onPerfect: (r: JudgeResult, echo, src) => {
     const sub = bellOn('burst') ? `回响 ${echo}/${BELL_RULES.echoMax}` : (r.kind === 'dodge' ? '拍点翻滚' : '拍点重击');
-    if (bellOn('hud')) showPerfect(sub);
+    if (bellOn('hud')) showPerfect(sub, !!r.soft);
     bell(toneOf(src), 0.12, 1.6, 1.5);
     if (r.kind === 'dodge') bulletTime();   // 11-25 战斗特写 A（?off=bellslow）
     const pp = r.kind === 'heavy' ? src.unit.getPos() : CX.player.getPos();

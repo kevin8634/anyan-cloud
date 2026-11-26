@@ -48,6 +48,7 @@ export class EnemyBrain {
    * 返回当前首领的节拍时钟（没开战 / 开关关 = null）。对拍规则：
    *   - 打完一下：下一击的时机（攻击间隔）吸到 ±15% 内最近的拍点（snapDelay），吸上了就登记为判定拍；吸不上按原间隔、不登记；
    *   - 首击 / 被打断（读条、眩晕、走出攻击距离）后：到时机时不在拍上就等到下一拍（≤ 攻击间隔的 15%）并登记；等不起照原时机出、不登记。
+   * 11-26 近战拍登记为「软拍」（addCue soft；?off=bellmeleesoft 关 = 与机制拍一样）：只有翻滚能在软拍上判完美，重击只对机制拍判定。
    * 时钟要在本大脑 update 之前推进（BossBrain 先推钟再调 base.update；脚本首领同一帧内）。
    */
   meleeBeat: (() => BeatClock | null) | null = null;
@@ -58,17 +59,17 @@ export class EnemyBrain {
   private mCue: number | null = null;     // 已登记的近战判定拍
   private mWaited = false;                // 本击已经等过拍（不再等第二次）
   /** 撤掉已登记的近战判定拍（这一击不会在那一拍出：走开 / 被眩晕 / 首领开始读条） */
-  dropMeleeCue() { if (this.mCue !== null) this.meleeBeat?.()?.removeCue(this.mCue); this.mCue = null; this.mWaited = false; }
+  dropMeleeCue() { if (this.mCue !== null) this.meleeBeat?.()?.removeCue(this.mCue, true); this.mCue = null; this.mWaited = false; }
   /** 到出手时机：没对上拍就等下一拍（返回 true = 这一帧先不出手） */
   private meleeHold(clk: BeatClock): boolean {
     if (this.mCue !== null || this.mWaited) return false;
     this.mWaited = true;
     const ok = !this.meleeGate || this.meleeGate();
     const prev = clk.prevBeat(clk.t + 1e-6);
-    if (clk.t - prev <= 0.035) { if (ok) this.mCue = clk.addCue(prev); return false; }   // 本帧刚过拍：就是这一拍
+    if (clk.t - prev <= 0.035) { if (ok) this.mCue = clk.addCue(prev, true); return false; }   // 本帧刚过拍：就是这一拍
     const w = clk.nextBeat(clk.t) - clk.t;
     if (w > this.cfg.attackInterval * BELL_RULES.quantTol) return false;               // 等不起：照原时机出
-    this.attackCd = w; if (ok) this.mCue = clk.addCue(clk.t + w);
+    this.attackCd = w; if (ok) this.mCue = clk.addCue(clk.t + w, true);
     this.meleeStat.maxWaitRatio = Math.max(this.meleeStat.maxWaitRatio, w / Math.max(1e-6, this.cfg.attackInterval));
     return true;
   }
@@ -89,13 +90,13 @@ export class EnemyBrain {
   private meleeNext(clk: BeatClock) {
     const st = this.meleeStat, ok = !this.meleeGate || this.meleeGate();
     st.n++;
-    if (this.mCue !== null) { if (ok) st.cued++; else clk.removeCue(this.mCue); }
+    if (this.mCue !== null) { if (ok) st.cued++; else clk.removeCue(this.mCue, true); }
     this.mCue = null; this.mWaited = false;
     const I = this.cfg.attackInterval, v = snapDelay(clk, clk.t, I);
     if (Math.abs(clk.nearest(clk.t + v).delta) > 1e-6) return;   // 吸不上：按原间隔、不登记（到点时再试等拍）
     this.attackCd = v; this.mWaited = true;
     st.maxStretch = Math.max(st.maxStretch, Math.abs(v / I - 1));
-    this.mCue = clk.addCue(clk.t + v);
+    this.mCue = clk.addCue(clk.t + v, true);
   }
 
   update(dt: number, player: CombatUnit | null): AIIntent {

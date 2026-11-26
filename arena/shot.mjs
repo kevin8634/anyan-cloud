@@ -1,6 +1,7 @@
 // 无头浏览器自检（非实机）：打开 dist/arena/节拍训练场.html，自动打一段（对着判定拍翻滚 / 重击 → 回响满 → 钟鸣爆发），截 1 张图，收集控制台报错
 //   node arena/shot.mjs [--boss=铸钟巨像] → dist/arena/shot_cue.png（判定拍前 1~2 拍：金环收缩中、时间轴判定拍亮起）
 //   11-25 第三轮：只判定出招拍（空拍不判定），自动打法改为对着判定拍（nearestCue）出手
+//   11-26 近战软拍：时间轴软拍钟铃 / 软拍重击不加伤 / 勾选框关掉后消失
 import { chromium } from 'playwright-core';
 import { resolve } from 'path';
 import { pathToFileURL } from 'url';
@@ -70,6 +71,14 @@ const hcd = await page.evaluate(() => new Promise(done => { const A = window.__a
 console.log('重击冷却 HUD：', JSON.stringify(hcd));
 // 11-26 近战对拍 / 判定拍覆盖率一行
 console.log('判定拍覆盖：', await page.evaluate(() => [...document.querySelectorAll('#stats div, #stats tr, #stats p')].map(e => e.innerText).find(t => t.includes('判定拍覆盖')) ?? document.getElementById('stats').innerText.split('\n').find(t => t.includes('判定拍覆盖'))));
+// 11-26 近战软拍（?off=bellmeleesoft）：贴身等近战登记软拍，时间轴出现 .bh-m.soft；软拍上重击不判定（empty）；取消勾选后软拍钟铃消失
+const soft = await page.evaluate(() => new Promise(done => { const A = window.__arena; A.start(); const p = A.player, bo = A.boss; let k = 0, seen = 0, heavy = null;
+  const poll = () => { p.pos.x = bo.pos.x; p.pos.z = bo.pos.z + 1.5; const c = A.clock, n = document.querySelectorAll('#bell-hud .bh-m.soft').length; seen = Math.max(seen, n);
+    if (c && A.fight && heavy === null) { const q = c.nearestCue(c.t); if (q && q.soft && Math.abs(q.delta) < 0.03) { heavy = A.fight.heavyDamageMul(); } }
+    if ((seen && heavy !== null) || k++ > 300) { const box = document.getElementById('meleesoft'); box.click(); setTimeout(() => { const off = document.querySelectorAll('#bell-hud .bh-m.soft').length; box.click(); done({ softMarks: seen, heavyMulOnSoft: heavy, afterOff: off, checkbox: box.checked }); }, 120); return; }
+    setTimeout(poll, 50); };
+  poll(); }));
+console.log('近战软拍：', JSON.stringify(soft), soft.softMarks > 0 && soft.heavyMulOnSoft === 1 && soft.afterOff === 0 ? 'OK' : '未通过');
 // 44 条首领逐个切换，各跑 0.3 秒，确认不报错
 const all = await page.evaluate(() => new Promise(done => { const A = window.__arena, ks = A.BOSSES.slice(); const go = () => { const k = ks.shift(); if (!k) return done('ok'); A.P.bossKey = k; A.start(); A.attack(false); setTimeout(go, 300); }; go(); }));
 console.log('44 首领切换：', all);

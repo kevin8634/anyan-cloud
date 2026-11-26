@@ -45,7 +45,7 @@ export class BellScript {
     if (cue && this.fire && Math.abs(delay - this.fire.lead) < 1e-6) {
       // 11-26 提前定拍：落地拍已定好并登记（放行可能晚一帧：前摇相应缩一点，仍在 ±15% 内）
       const v = Math.max(1e-3, this.fire.impact - c.t), q = this.quant; q.n++; q.maxStretchErr = Math.max(q.maxStretchErr, Math.abs(v / delay - 1));
-      this.lastCue = c.isCue(this.fire.impact) ? this.fire.impact : c.addCue(this.fire.impact);
+      this.lastCue = c.isCue(this.fire.impact, true) ? this.fire.impact : c.addCue(this.fire.impact);   // 11-26 同一拍只有近战软拍时要升成机制拍（hardOnly；软拍关着 = 原行为）
       if (this.lastCue !== null && this.cur) this.cur.cued = true;
       return v;
     }

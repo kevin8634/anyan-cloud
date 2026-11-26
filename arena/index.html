@@ -36,6 +36,9 @@ body.drag::after{content:"松手读取技能手感 JSON";position:fixed;inset:0;
 #bell-hud .bh-m.hit{background:#fff6d0;box-shadow:0 0 14px #fff}
 #bell-hud .bh-m.arm{background:#ffe9a0;box-shadow:0 0 12px #ffc040,0 0 0 2px rgba(255,220,120,.55);animation:bharm .25s infinite alternate}
 @keyframes bharm{from{filter:brightness(1)}to{filter:brightness(1.5)}}
+#bell-hud .bh-m.soft{width:9px;height:9px;margin:-4.5px 0 0 -4.5px;background:#a88a50;box-shadow:0 0 3px rgba(255,176,32,.5);opacity:.55}
+#bell-hud .bh-m.soft.arm{background:#d8c080;box-shadow:0 0 6px rgba(255,192,64,.6);animation:none;opacity:.75}
+#bell-hud .bh-m.soft.hit{background:#f0e4b8;box-shadow:0 0 8px #fff;opacity:.85}
 #bell-hud .bh-m.dim{width:4px;height:4px;margin:-2px 0 0 -2px;border-radius:50%;background:rgba(200,160,80,.45);box-shadow:none;opacity:.6}
 #bell-hud .bh-row{display:flex;align-items:center;justify-content:center;gap:6px;margin-bottom:5px}
 #bell-hud .bh-c{width:16px;height:16px;transform:rotate(45deg);border:1px solid rgba(255,208,96,.6);background:rgba(30,20,8,.6)}
@@ -47,6 +50,8 @@ body.drag::after{content:"松手读取技能手感 JSON";position:fixed;inset:0;
 #bell-perfect{position:fixed;left:calc(50% - 165px);top:34%;transform:translate(-50%,-50%);z-index:7;pointer-events:none;font-size:44px;font-weight:900;letter-spacing:4px;color:#ffe48a;text-shadow:0 0 12px #ffb020,0 2px 0 #7a4a00;opacity:0}
 #bell-perfect small{display:block;text-align:center;font-size:14px;letter-spacing:1px;color:#fff0c0}
 #bell-perfect.go{animation:bhperf .75s ease-out}
+#bell-perfect.soft{font-size:32px;letter-spacing:3px}
+#bell-perfect.soft small{font-size:12px}
 @keyframes bhpulse{from{filter:brightness(1)}to{filter:brightness(1.8)}}
 @keyframes bhperf{0%{opacity:0;transform:translate(-50%,-50%) scale(1.6)}15%{opacity:1;transform:translate(-50%,-50%) scale(1)}70%{opacity:1}100%{opacity:0;transform:translate(-50%,-60%) scale(1.05)}}
 </style></head><body>
@@ -72,7 +77,7 @@ body.drag::after{content:"松手读取技能手感 JSON";position:fixed;inset:0;
   <div class="row"><label>处决加成</label><input type="range" id="exec" min="0" max="1" step="0.05"><output id="exec-v"></output></div>
   <div class="row"><label>完美重击加成</label><input type="range" id="heavy" min="0" max="0.5" step="0.01"><output id="heavy-v"></output></div>
   <div class="row"><label>重击冷却</label><input type="range" id="hcd" min="0.5" max="10" step="0.5"><output id="hcd-v"></output></div>
-  <div class="row"><label><input type="checkbox" id="quant"> 首领出招对齐拍点</label><label title="同游戏 ?off=bellmelee"><input type="checkbox" id="melee"> 近战对拍</label><label><input type="checkbox" id="mute"> 静音</label><button id="restart">重开 (R)</button></div>
+  <div class="row"><label><input type="checkbox" id="quant"> 首领出招对齐拍点</label><label title="同游戏 ?off=bellmelee"><input type="checkbox" id="melee"> 近战对拍</label><label title="同游戏 ?off=bellmeleesoft：近战拍只有翻滚能判完美，重击只对机制拍"><input type="checkbox" id="meleesoft"> 近战软拍</label><label><input type="checkbox" id="mute"> 静音</label><button id="restart">重开 (R)</button></div>
   <div class="row" title="战斗特写（同游戏设置「战斗特写」/ ?off=bellslow、bellcam）"><label style="width:auto"><input type="checkbox" id="cam-slow"> 完美翻滚子弹时间</label><label style="width:auto"><input type="checkbox" id="cam-burst"> 钟鸣爆发特写</label></div>
   <h2>实时统计</h2>
   <div id="hpbar"><div id="hpfill"></div></div>

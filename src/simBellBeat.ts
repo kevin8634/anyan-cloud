@@ -5,13 +5,15 @@
 //      踩拍 = 节拍开，机器人对着拍翻滚（落地拍 −30ms ±50ms）、重击等最近一拍再放（±50ms），回响满了立刻爆发
 //      踩拍+空滚 = 踩拍 + 没有威胁时也在拍上空滚刷回响（第一 / 二轮设计允许；11-25 第三轮「只判定出招拍」后空拍不判定，这档只用来确认空滚已刷不了层）
 //    11-25 第三轮（只判定出招拍，?off=bellcueonly 关）：踩拍型重击只等「不砸自己的判定拍」（3 秒内有就等，没有就直接放）；砸自己的判定拍留给翻滚
+//    11-26 近战软拍（?off=bellmeleesoft 关 = 上一行原机器人）：踩拍型重击只等机制拍（不砸自己的），最多等一拍（--patience 更小时取它）；
+//          软拍（近战）只用翻滚去踩：翻滚好了、眼前没有砸自己的红圈 / 读条、且之后一个翻滚冷却内看不到机制拍时，对着 1.5 拍内的下一个软拍翻滚
 //    输出：完美率（完美 / 判定次数）、回响获得次数、爆发次数、TTK 与相对「关」的变化、出招量化误差（前摇伸缩、等待占原节奏比、落点离拍误差）
 // 2) 长副本 / 深渊脚本首领（web/raid.ts，命令行跑不了 three.js）：只验节拍表 + snapDelay 量化在 ±15% 内、对齐成功率
 // 3) 关闭对照：BELL_OFF=bellbeat npm run bellbeat:parity 与原快照逐事件比对（见 simBellParity.ts）
 import { CombatUnit, CombatWorld, EffectSystem, StatusSet, Pos, Faction } from './core/Combat';
 import { BossBrain, BossDef } from './core/BossBrain';
 import { DodgeRoll, DEFAULT_DODGE } from './core/Dodge';
-import { BELL, BELL_RULES, BellBeatFight, BeatClock, BellDifficulty, bellActive, bellClearAll, setBellPhaseHook, snapDelay, windowFor } from './core/BellBeat';
+import { BELL, BELL_RULES, BellBeatFight, BeatClock, BellDifficulty, bellActive, bellClearAll, meleeSoftOn, setBellPhaseHook, snapDelay, windowFor } from './core/BellBeat';
 import { FEEL_TABLE } from './core/HitFeel';
 import { BOSS_GROK, BOSS_GROK_HP, GROK_NIGHTMARE } from './data/dungeon_darkrock';
 import { BOSS_ROTROOT, BOSS_ROTROOT_HP, ROTROOT_NIGHTMARE } from './data/dungeon_swamp';
@@ -37,7 +39,7 @@ class U implements CombatUnit {
 
 type Mode = 'off' | 'naive' | 'rhythm' | 'farm';
 const MODE_NAME: Record<Mode, string> = { off: '关    ', naive: '随手  ', rhythm: '踩拍  ', farm: '踩拍+空滚' };
-interface FightResult { ttk: number; killed: boolean; empty: number; cueN: number; cueEarly: number; cueLeadSum: number; judged: number; perfect: number; perfDodge: number; perfHeavy: number; echo: number; bursts: number; hitsTaken: number; rolls: number;
+interface FightResult { perfSoft: number; softRolls: number; ttk: number; killed: boolean; empty: number; cueN: number; cueEarly: number; cueLeadSum: number; judged: number; perfect: number; perfDodge: number; perfHeavy: number; echo: number; bursts: number; hitsTaken: number; rolls: number;
   q: { n: number; stretch: number; wait: number; impactMs: number; unaligned: number }; mechPerMin: number;
   cov: { mech: number; mechCue: number; melee: number; meleeCue: number; mStretch: number; mWait: number } }
 
@@ -55,7 +57,8 @@ function fight(def: BossDef, bossHp: number, mode: Mode, seed: number, diff: Bel
   const b = new U('首领', 'enemy', bossHp, { x: 2.5, z: 0 }); b.ccImmune = true;
   const world: CombatWorld = { units: () => [p, b], resetCooldown: () => {} };
   const fx = new EffectSystem(world, bossRng);
-  let hitsTaken = 0, mech = 0;
+  let hitsTaken = 0, mech = 0, perfSoft = 0, softRolls = 0;
+  const soft = mode !== 'off' && meleeSoftOn();   // 11-26 近战软拍：BELL.on 在下面按打法设，这里 mode !== 'off' 时与其一致
   const castEnds: number[] = [];
   let t = 0;
   const bb = new BossBrain(b, { ...b.pos }, { ...def, config: { ...def.config, moveSpeed: 0, leashRange: 999, aggroRange: 99 } },
@@ -91,12 +94,17 @@ function fight(def: BossDef, bossHp: number, mode: Mode, seed: number, diff: Bel
       const aim = mode === 'rhythm' || mode === 'farm' ? next - 0.03 + gauss(0.05) : next - 0.2 + gauss(0.08);
       rollPlan = Math.min(next - 0.02, Math.max(t, aim));
     }
+    if (soft && (mode === 'rhythm' || mode === 'farm') && rollPlan === null && f && next === Infinity && dr.cooldownLeft(t) <= 0 && !dr.rolling) {
+      // 11-26 软拍只用翻滚去踩：1.5 拍内的下一个软拍；之后一个翻滚冷却内已登记的机制拍（不管砸不砸自己）都没有才滚，翻滚留给机制
+      const P = f.clock.period, sc = f.clock.cues(ct + 0.05, ct + P * 1.5).find(c => c.soft);
+      if (sc && !f.clock.cues(ct, sc.time + DEFAULT_DODGE.cooldown, true).length) { rollPlan = t + (sc.time - ct) - 0.03 + gauss(0.05); softRolls++; }
+    }
     if (mode === 'farm' && rollPlan === null && f && next === Infinity && dr.cooldownLeft(t) <= 0 && !dr.rolling) {
       const nb = f.clock.nextBeat(ct + 0.05);   // 空滚：下一拍上
       rollPlan = t + (nb - ct) + gauss(0.05);
     }
     if (rollPlan !== null && t >= rollPlan) {
-      if (dr.start(p, t, null, { x: 0, z: 1 })) f?.judge('dodge');
+      if (dr.start(p, t, null, { x: 0, z: 1 })) { const jr = f?.judge('dodge'); if (jr?.perfect && jr.soft && !jr.dup) perfSoft++; }
       rollPlan = null;
     }
     dr.step(dt);
@@ -114,7 +122,8 @@ function fight(def: BossDef, bossHp: number, mode: Mode, seed: number, diff: Bel
             const threats: number[] = [];
             for (const tg of bb.activeTelegraphs) if (Math.hypot(tg.pos.x - p.pos.x, tg.pos.z - p.pos.z) <= tg.radius) threats.push(ct + tg.remaining);
             if (bb.isCasting) for (const e of castEnds) if (e > t) threats.push(ct + (e - t));
-            const cue = f.clock.cues(ct + 0.03, ct + PATIENCE).find(c => !threats.some(x => Math.abs(x - c.time) < 0.06));
+            // 11-26 近战软拍开着：只等机制拍（hardOnly），最多一拍
+            const cue = (soft ? f.clock.cues(ct + 0.03, ct + Math.min(PATIENCE, f.clock.period), true) : f.clock.cues(ct + 0.03, ct + PATIENCE)).find(c => !threats.some(x => Math.abs(x - c.time) < 0.06));
             heavyAt = cue ? t + (cue.time - ct) + gauss(0.05) : t;
           } else heavyAt = t + (f.clock.nextBeat(ct) - ct) + gauss(0.05);
         } else heavyAt = t;
@@ -137,7 +146,7 @@ function fight(def: BossDef, bossHp: number, mode: Mode, seed: number, diff: Bel
   if (ph) setBellPhaseHook(null);
   const st = f?.stats;
   const q = bb.quant;
-  return { ttk: t, killed: !b.alive, empty: st?.empty ?? 0, cueN, cueEarly, cueLeadSum, judged: st?.judged ?? 0, perfect: st?.perfect ?? 0, perfDodge: st?.perfectDodge ?? 0, perfHeavy: st?.perfectHeavy ?? 0, echo: st?.echoGained ?? 0, bursts: st?.bursts ?? 0,
+  return { perfSoft, softRolls, ttk: t, killed: !b.alive, empty: st?.empty ?? 0, cueN, cueEarly, cueLeadSum, judged: st?.judged ?? 0, perfect: st?.perfect ?? 0, perfDodge: st?.perfectDodge ?? 0, perfHeavy: st?.perfectHeavy ?? 0, echo: st?.echoGained ?? 0, bursts: st?.bursts ?? 0,
     hitsTaken, rolls: st?.judgedDodge ?? 0, q: { n: q.n, stretch: q.maxStretchErr, wait: q.maxWaitRatio, impactMs: q.maxImpactErrMs, unaligned: q.unaligned }, mechPerMin: mech / (t / 60),
     cov: { mech: bb.cov.mech, mechCue: bb.cov.mechCue, melee: bb.base.meleeStat.n, meleeCue: bb.base.meleeStat.cued, mStretch: bb.base.meleeStat.maxStretch, mWait: bb.base.meleeStat.maxWaitRatio } };
 }
@@ -152,6 +161,8 @@ const PATIENCE = (() => { const a = process.argv.find(x => x.startsWith('--patie
 if (PATIENCE !== 3) console.log(`（敏感度：踩拍型重击最多等 ${PATIENCE} 秒对判定拍）`);
 /** 11-26 新增统计（判定拍覆盖率等）：任一 11-26 新开关开着、或 --cov 时才打印——四个新开关全关时输出与 6c1524f 逐字节一致 */
 const EXT = process.argv.includes('--cov') || BELL.melee || BELL.special || BELL.cue2raid || BELL.phase;
+/** 11-26 近战软拍（BELL_OFF=bellmeleesoft 关：不打印软拍统计 / 单元检查，输出与 cc19dcf 逐字节一致） */
+const SOFT = BELL.on && meleeSoftOn();
 const covAgg: Record<string, { mech: number; mechCue: number; melee: number; meleeCue: number }> = {};
 let worstMStretch = 0, worstMWait = 0;
 // ---------------------------------------------------------------- 1. 一对一首领战
@@ -168,8 +179,8 @@ const avg = (a: number[]) => a.reduce((s, x) => s + x, 0) / Math.max(1, a.length
 const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
 console.log('== 1. 一对一首领战（每种打法 10 个种子取平均；玩家输出固定，基线约 120 秒）==');
 const table: string[] = [];
-type Sum = { perf: number[]; dTtk: number[]; bursts: number[]; echo: number[]; ttk: number[]; empty: number[]; hits: number[] };
-const mk = (): Sum => ({ perf: [], dTtk: [], bursts: [], echo: [], ttk: [], empty: [], hits: [] });
+type Sum = { softPerf: number[]; softRolls: number[]; heavyPerf: number[]; perf: number[]; dTtk: number[]; bursts: number[]; echo: number[]; ttk: number[]; empty: number[]; hits: number[] };
+const mk = (): Sum => ({ softPerf: [], softRolls: [], heavyPerf: [], perf: [], dTtk: [], bursts: [], echo: [], ttk: [], empty: [], hits: [] });
 const summary: Record<Mode, Sum> = { off: mk(), naive: mk(), rhythm: mk(), farm: mk() };
 const cueAgg: Record<string, { n: number; early: number; lead: number }> = {};
 let worstStretch = 0, worstWait = 0, worstImpact = 0, totalQ = 0, totalUn = 0;
@@ -190,6 +201,7 @@ for (const B of BOSSES) {
     if (m !== 'off') { cueAgg[m] ??= { n: 0, early: 0, lead: 0 }; for (const r of rs) { cueAgg[m].n += r.cueN; cueAgg[m].early += r.cueEarly; cueAgg[m].lead += r.cueLeadSum; } }
     if (m !== 'off') { const a = covAgg[m] ??= { mech: 0, mechCue: 0, melee: 0, meleeCue: 0 }; for (const r of rs) { a.mech += r.cov.mech; a.mechCue += r.cov.mechCue; a.melee += r.cov.melee; a.meleeCue += r.cov.meleeCue; worstMStretch = Math.max(worstMStretch, r.cov.mStretch); worstMWait = Math.max(worstMWait, r.cov.mWait); } }
     if (m !== 'off') { worstStretch = Math.max(worstStretch, qs); worstWait = Math.max(worstWait, qw); worstImpact = Math.max(worstImpact, qi); totalQ += qn; totalUn += qun; }
+    summary[m].softPerf.push(avg(rs.map(r => r.perfSoft))); summary[m].softRolls.push(avg(rs.map(r => r.softRolls))); summary[m].heavyPerf.push(avg(rs.map(r => r.perfHeavy)));
     summary[m].perf.push(pr); summary[m].dTtk.push(d); summary[m].bursts.push(bursts); summary[m].echo.push(echo); summary[m].ttk.push(ttk); summary[m].empty.push(avg(rs.map(r => r.empty))); summary[m].hits.push(avg(rs.map(r => r.hitsTaken)));
     const kills = rs.filter(r => r.killed).length;
     console.log(`    ${MODE_NAME[m]}：TTK ${ttk.toFixed(1)}s（${m === 'off' ? '基线' : (d >= 0 ? '+' : '') + pct(d)}）击杀 ${kills}/10  机制 ${avg(rs.map(r => r.mechPerMin)).toFixed(1)}/分`
@@ -216,6 +228,11 @@ if (EXT) {
 }
 check(avg(summary.rhythm.perf) > avg(summary.naive.perf), '踩拍打法完美率高于随手打法');
 console.log(`    踩拍 vs 随手 TTK：${avg(summary.rhythm.ttk).toFixed(1)}s vs ${avg(summary.naive.ttk).toFixed(1)}s（${avg(summary.rhythm.ttk) < avg(summary.naive.ttk) ? '踩拍更快' : '踩拍不比随手快'}）；逐首领踩拍更快 ${summary.rhythm.ttk.filter((x, i) => x < summary.naive.ttk[i]).length}/${summary.rhythm.ttk.length}`);
+if (SOFT) {
+  console.log(`  [11-26] 近战软拍（bellmeleesoft 开：近战拍只有翻滚能判完美，重击只对机制拍；踩拍型重击最多等 1 拍对机制拍，软拍只用翻滚踩）：`);
+  for (const m of ['naive', 'rhythm', 'farm'] as Mode[]) console.log(`    ${MODE_NAME[m]}：软拍完美翻滚 ${avg(summary[m].softPerf).toFixed(1)}/场（对软拍起滚 ${avg(summary[m].softRolls).toFixed(1)}）  完美重击 ${avg(summary[m].heavyPerf).toFixed(1)}/场`);
+  console.log('    逐首领 TTK（随手 / 踩拍）：' + BOSSES.map((B, i) => `${B.name.replace(/（.*$/, '')}${B.diff ? '·噩梦' : ''} ${summary.naive.ttk[i].toFixed(1)}/${summary.rhythm.ttk[i].toFixed(1)}`).join('  '));
+}
 if (BELL.cueonly) console.log(`    空滚（farm）比踩拍多回响 ${(avg(summary.farm.echo) - avg(summary.rhythm.echo)).toFixed(1)}/场（只判定出招拍：空拍翻滚不判定，空滚刷层已无意义）`);
 
 // ---------------------------------------------------------------- 11-26 脚本首领模型（web/raid.ts 跑不了 three.js：按各首领脚本的冷却 / 首次 / 落地前摇 / 推进排数抄一份，
@@ -378,6 +395,16 @@ console.log('\n== 3. 判定 / 回响 / 爆发 ==');
       c2.t = 3.05; check(Math.abs(f2.heavyDamageMul() - (1 + BELL_RULES.perfectHeavyDmg)) < 1e-9 && (c2.t = 2.0, f2.heavyDamageMul() === 1), '完美重击加成也只在判定拍上');
     } else check(e.perfect, '?off=bellcueonly：每一拍都判定（空拍翻滚也算完美）');
   }
+  // 11-26 近战软拍（?off=bellmeleesoft 关）
+  if (SOFT) { const c3 = new BeatClock(tbl); const f3 = new BellBeatFight({ ...fN.src, clock: c3, diff: 'normal' });
+    c3.addCue(2, true); c3.addCue(4); c3.addCue(6, true); c3.addCue(6);
+    c3.t = 2.05; const d = f3.judge('dodge')!; check(d.perfect && !!d.soft && f3.echo === 1, '近战软拍：软拍上翻滚 = 完美（给回响），结果标 soft');
+    c3.t = 2.05; check(f3.heavyDamageMul() === 1 && !!f3.judge('heavy')!.empty && f3.stats.perfectHeavy === 0, '近战软拍：软拍上重击 = 不判定、不吃完美重击加成');
+    c3.t = 4.05; check(Math.abs(f3.heavyDamageMul() - (1 + BELL_RULES.perfectHeavyDmg)) < 1e-9 && f3.judge('heavy')!.perfect, '近战软拍：机制拍上重击照旧完美 + 加成');
+    check(c3.isCue(6, true) && !c3.isSoft(6), '同一拍近战 + 机制都登记 = 机制拍');
+    c3.removeCue(6, true); check(c3.isCue(6, true), '近战撤拍不带走同一拍的机制拍');
+    c3.addCue(8, true); c3.removeCue(8); check(c3.isCue(8) && c3.isSoft(8), '机制撤拍不带走同一拍的近战软拍');
+    BELL.meleesoft = false; check(!c3.isSoft(2) && c3.isCue(2, true), '?off=bellmeleesoft：近战拍与机制拍无区别'); BELL.meleesoft = true; }
   BELL.burst = false; const fx2 = new BellBeatFight(fN.src); c.t = 9; fx2.judge('dodge'); check(fx2.echo === 0 && fx2.stats.perfect === 1, '?off=bellburst：仍判定完美，但不叠回响、不能爆发');
   BELL.burst = true;
 }

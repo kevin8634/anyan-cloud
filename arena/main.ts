@@ -201,13 +201,14 @@ function hudFrame() {
     m.style.display = x < -0.02 || x > 1.02 ? 'none' : 'block';
     m.style.left = `${(x * 100).toFixed(2)}%`;
     const cue = !cueOnly || c.isCue(b.time);
-    m.className = !cue ? 'bh-m dim' : `bh-m${b.accent || cueOnly ? ' ac' : ''}${cueOnly && b.time - t <= armT && b.time > t ? ' arm' : ''}${Math.abs(b.time - t) * 1000 <= fight!.windowMs / 2 ? ' hit' : ''}`;
+    const soft = cue && cueOnly && c.isSoft(b.time);   // 11-26 近战软拍（?off=bellmeleesoft）：更小更淡，不脉动（同 web/bellbeat.ts）
+    m.className = !cue ? 'bh-m dim' : soft ? `bh-m soft${b.time - t <= armT && b.time > t ? ' arm' : ''}${Math.abs(b.time - t) * 1000 <= fight!.windowMs / 2 ? ' hit' : ''}` : `bh-m${b.accent || cueOnly ? ' ac' : ''}${cueOnly && b.time - t <= armT && b.time > t ? ' arm' : ''}${Math.abs(b.time - t) * 1000 <= fight!.windowMs / 2 ? ' hit' : ''}`;
   });
   hud.cells.forEach((cell, i) => { cell.classList.toggle('on', i < fight!.echo); cell.style.display = bellOn('burst') ? '' : 'none'; });
   hud.root.classList.toggle('full', fight.burstReady);
   const info = `${c.bpm} BPM · ±${fight.windowMs / 2}ms`; if (hud.info.textContent !== info) hud.info.textContent = info;
 }
-function showPerfect(sub: string) { const el = hud.perfect; el.innerHTML = `PERFECT<small>${sub}</small>`; el.classList.remove('go'); void el.offsetWidth; el.classList.add('go'); }
+function showPerfect(sub: string, soft = false) { const el = hud.perfect; el.innerHTML = `PERFECT<small>${sub}</small>`; el.classList.remove('go'); el.classList.toggle('soft', soft); void el.offsetWidth; el.classList.add('go'); }
 let toastT = 0;
 function toast(s: string, color = '#ffd060', sec = 2.2) { const el = $('toast'); el.textContent = s; el.style.color = color; el.style.opacity = '1'; toastT = sec; }
 function floatText(p: Pos, s: string, color: string, big = false) {
@@ -219,15 +220,16 @@ function floatText(p: Pos, s: string, color: string, big = false) {
 
 // 地面金环收缩
 const ringO = ringMesh(0.62, 0.7, GOLD), ringI = ringMesh(0.29, 0.35, GOLD2); ringO.renderOrder = ringI.renderOrder = 5; scene.add(ringO, ringI);
+const ringGHard = ringO.geometry, ringGSoft = new THREE.RingGeometry(0.665, 0.7, 64);   // 11-26 近战软拍：细一档的外环
 function ringFrame() {
   const show = !!fight && bellOn('ring'); ringO.visible = ringI.visible = show; if (!show) return;
   const c = fight!.clock, t = c.t, p = c.period, half = fight!.windowMs / 2000;
-  let k: number, near: boolean, idle = false;
+  let k: number, near: boolean, idle = false, soft = false;
   if (bellOn('cueonly')) {
     // 只为判定拍收缩（拍前 1 拍开始，到拍点最小）；没有临近判定拍 = 外环隐藏、内环淡显（同 web/bellbeat.ts）
     const nc = c.nextCue(t - half), lead = p * cueLeadBeats();   // 11-25 提前 2 拍（?off=bellcue2 → 1 拍）
     near = !!nc && Math.abs(nc.time - t) <= half;
-    if (nc && nc.time - t <= lead) k = Math.min(1, Math.max(0, (nc.time - t) / lead));
+    if (nc && nc.time - t <= lead) { k = Math.min(1, Math.max(0, (nc.time - t) / lead)); soft = nc.soft; }   // 11-26 近战软拍：淡细一档
     else { k = 1; idle = !near; }
   } else {
     const nb = c.nextBeat(t); k = Math.min(1, Math.max(0, (nb - t) / p));
@@ -236,8 +238,9 @@ function ringFrame() {
   ringO.visible = !idle;
   ringO.position.set(player.pos.x, 0.07, player.pos.z); ringI.position.set(player.pos.x, 0.06, player.pos.z);
   ringO.scale.setScalar(0.95 + (3.0 - 0.95) * k); ringI.scale.setScalar(0.95);
-  (ringO.material as THREE.MeshBasicMaterial).opacity = near ? 1 : 0.25 + 0.55 * (1 - k);
-  (ringI.material as THREE.MeshBasicMaterial).opacity = near ? 0.9 : idle ? 0.12 : 0.3;
+  const g = soft ? ringGSoft : ringGHard; if (ringO.geometry !== g) ringO.geometry = g;
+  (ringO.material as THREE.MeshBasicMaterial).opacity = (near ? 1 : 0.25 + 0.55 * (1 - k)) * (soft ? 0.45 : 1);
+  (ringI.material as THREE.MeshBasicMaterial).opacity = (near ? 0.9 : idle ? 0.12 : 0.3) * (soft ? 0.6 : 1);
 }
 
 // ---------------------------------------------------------------- 11-25 战斗特写（core/BellCam.ts；表现同 web/bellbeat.ts + web/radialblur.ts）
@@ -313,7 +316,7 @@ const listener: BellListener = {
     if (bellOn('cueonly')) { if (src.clock.isCue(b.time)) bell(src.clock.table.tone ?? 'bronze', 0.04 * 2, 1.4); else bell(src.clock.table.tone ?? 'bronze', 0.006 * 2, 0.25, 2); return; }   // 判定拍响钟、空拍轻点
     if (b.accent) bell(src.clock.table.tone ?? 'bronze', 0.035 * 2, 1.4); else bell(src.clock.table.tone ?? 'bronze', 0.012 * 2, 0.35, 2); },
   onPerfect: (r: JudgeResult, echo, src) => {
-    if (bellOn('hud')) showPerfect(bellOn('burst') ? `回响 ${echo}/${BELL_RULES.echoMax}` : (r.kind === 'dodge' ? '拍点翻滚' : '拍点重击'));
+    if (bellOn('hud')) showPerfect(bellOn('burst') ? `回响 ${echo}/${BELL_RULES.echoMax}` : (r.kind === 'dodge' ? '拍点翻滚' : '拍点重击'), !!r.soft);
     bell(src.clock.table.tone ?? 'bronze', 0.12, 1.6, 1.5);
     if (r.kind === 'dodge' && bellOn('slow')) feel.slowMo(BELL_CAM.slowHold, BELL_CAM.slowScale, BELL_CAM.slowIn, BELL_CAM.slowOut, 'dodge');   // 11-25 战斗特写 A（?off=bellslow）
     const heavy = r.kind === 'heavy', pp = heavy ? boss.getPos() : player.getPos();
@@ -423,7 +426,7 @@ function doBurst() {
   if (!fight.burstReady) { toast(`回响 ${fight.echo}/${BELL_RULES.echoMax}：${bellOn('cueonly') ? '在首领出招的钟铃拍上（金环收到最小时）' : '在钟声拍点上'}翻滚或重击命中首领来积累`, '#d8c090'); return; }
   fight.burst(player.getPos(), [boss]);
 }
-function noteJudge(r: JudgeResult | null | undefined) { if (r) lastDelta = { ms: r.deltaMs, kind: r.kind === 'dodge' ? '翻滚' : '重击', ok: r.perfect, empty: r.empty }; }
+function noteJudge(r: JudgeResult | null | undefined) { if (r) lastDelta = { ms: r.deltaMs, kind: (r.kind === 'dodge' ? '翻滚' : '重击') + (r.soft ? '·软拍' : ''), ok: r.perfect, empty: r.empty }; }
 function engage() { if (!fightOn && boss.alive) { fightOn = true; brain.provoke(); } }
 
 /** 玩家技能的手感：手感表里有「左 / 右键套用 id」就按那个 id 查，缺字段回退该技能的现有值 */
@@ -584,6 +587,8 @@ slider('hcd', () => P.heavyCd, v => P.heavyCd = v, v => `${v.toFixed(1)} 秒`);
 $<HTMLInputElement>('mute').addEventListener('change', e => P.mute = (e.target as HTMLInputElement).checked);
 $<HTMLInputElement>('quant').checked = BELL.quant; $<HTMLInputElement>('quant').addEventListener('change', e => BELL.quant = (e.target as HTMLInputElement).checked);
 // 11-26 首领近战普攻对拍（同游戏 ?off=bellmelee；关掉时已登记的近战拍在下一次出手前作废）
+// 11-26 近战软拍（同游戏 ?off=bellmeleesoft；只影响判定 / HUD，不改首领出招，切换即时生效）
+$<HTMLInputElement>('meleesoft').checked = BELL.meleesoft; $<HTMLInputElement>('meleesoft').addEventListener('change', e => { BELL.meleesoft = (e.target as HTMLInputElement).checked; (e.target as HTMLElement).blur(); });
 $<HTMLInputElement>('melee').checked = BELL.melee; $<HTMLInputElement>('melee').addEventListener('change', e => { brain.base.dropMeleeCue(); BELL.melee = (e.target as HTMLInputElement).checked; (e.target as HTMLElement).blur(); });
 $('restart').addEventListener('click', e => { startFight(); (e.target as HTMLElement).blur(); });
 // 11-25 战斗特写两个勾选框（同游戏 ?off=bellslow / bellcam；游戏里是设置「战斗特写」一个开关管两档）

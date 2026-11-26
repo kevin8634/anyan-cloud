@@ -26,16 +26,18 @@
 //              等不起退回原吸拍；金环能完整提前 2 拍收缩；core/BellScript.ts）
 //   bellphase  只关「钟声与配乐相位对齐」（11-26：开战时让首领钟的小节第 0 拍落在该首领战斗配乐的相位零点上——曲目 = 播放起点，程序化 = 小节起点；
 //              表里可选 offset 秒；之后钟比配乐慢了（顿帧）就在没有未过判定拍的空档重新对齐；只有表现层（web）接配乐，命令行 / 训练场无配乐）
+//   bellmeleesoft 只关「近战软拍」（11-26：bellmelee 登记的首领近战判定拍是软拍——只有翻滚能在软拍上判完美（给回响），重击只对机制拍
+//              （红圈 / 读条 / 特殊招）判定、只在机制拍上吃完美重击加成；HUD 软拍钟铃更小更淡、金环收缩淡一档）→ 回到 0390238：近战拍与机制拍一样
 //   bellcueonly 只关「只判定出招拍」（11-25 第三轮：只有首领出招对齐的拍点——红圈落地 / 读条完成 / 立即生效的机制——算判定拍，空拍不判定）→ 每一拍都判定
 import type { CombatUnit, Pos } from './Combat';
 
 // ---------------------------------------------------------------- 开关
-export interface BellFlags { on: boolean; quant: boolean; judge: boolean; burst: boolean; feel: boolean; hud: boolean; ring: boolean; sfx: boolean; fx: boolean; skillfeel: boolean; heavy: boolean; wide: boolean; cueonly: boolean; cue2: boolean; slow: boolean; cam: boolean; melee: boolean; special: boolean; cue2raid: boolean; phase: boolean }
+export interface BellFlags { on: boolean; quant: boolean; judge: boolean; burst: boolean; feel: boolean; hud: boolean; ring: boolean; sfx: boolean; fx: boolean; skillfeel: boolean; heavy: boolean; wide: boolean; cueonly: boolean; cue2: boolean; slow: boolean; cam: boolean; melee: boolean; special: boolean; cue2raid: boolean; phase: boolean; meleesoft: boolean }
 export const BELL_SUBFLAGS: Record<Exclude<keyof BellFlags, 'on' | 'judge'>, string> = {
-  quant: 'bellquant', burst: 'bellburst', feel: 'bellfeel', hud: 'bellhud', ring: 'bellring', sfx: 'bellsfx', fx: 'bellfx', skillfeel: 'skillfeel', heavy: 'bellheavy', wide: 'bellwide', cueonly: 'bellcueonly', cue2: 'bellcue2', slow: 'bellslow', cam: 'bellcam', melee: 'bellmelee', special: 'bellspecial', cue2raid: 'bellcue2raid', phase: 'bellphase',
+  quant: 'bellquant', burst: 'bellburst', feel: 'bellfeel', hud: 'bellhud', ring: 'bellring', sfx: 'bellsfx', fx: 'bellfx', skillfeel: 'skillfeel', heavy: 'bellheavy', wide: 'bellwide', cueonly: 'bellcueonly', cue2: 'bellcue2', slow: 'bellslow', cam: 'bellcam', melee: 'bellmelee', special: 'bellspecial', cue2raid: 'bellcue2raid', phase: 'bellphase', meleesoft: 'bellmeleesoft',
 };
 /** 全局开关（默认全开；命令行模拟 / 表现层按需改） */
-export const BELL: BellFlags = { on: true, quant: true, judge: true, burst: true, feel: true, hud: true, ring: true, sfx: true, fx: true, skillfeel: true, heavy: true, wide: true, cueonly: true, cue2: true, slow: true, cam: true, melee: true, special: true, cue2raid: true, phase: true };
+export const BELL: BellFlags = { on: true, quant: true, judge: true, burst: true, feel: true, hud: true, ring: true, sfx: true, fx: true, skillfeel: true, heavy: true, wide: true, cueonly: true, cue2: true, slow: true, cam: true, melee: true, special: true, cue2raid: true, phase: true, meleesoft: true };
 /** 按 ?off= 列表设开关：含 bellbeat → 全关；其余按子开关名逐项关 */
 export function bellFlagsFromOff(off: string | string[]) {
   const list = (Array.isArray(off) ? off : off.split(',')).map(s => s.trim().toLowerCase()).filter(Boolean);
@@ -45,6 +47,8 @@ export function bellFlagsFromOff(off: string | string[]) {
   return BELL;
 }
 export const bellOn = (k?: keyof BellFlags) => BELL.on && (k ? BELL[k] : true);
+/** 11-26 近战软拍生效（?off=bellmeleesoft 关；只在「只判定出招拍」与近战对拍都开着时有意义） */
+export const meleeSoftOn = () => BELL.on && BELL.cueonly && BELL.melee && BELL.meleesoft;
 
 // ---------------------------------------------------------------- 数值
 /**
@@ -107,31 +111,48 @@ export class BeatClock {
    * 11-25 判定拍（?off=bellcueonly 关 = 每拍都判定）：首领出招对齐的拍点（红圈落地 / 读条完成 / 召唤、毒池这类立即生效的机制）。
    * 首领起手时登记（BossBrain.tryAbility / raid.ts bellSnap），读条被打断就撤掉；at = 登记时刻（表现层用来判断这一拍提前多久可见）
    */
-  private cueList: { time: number; at: number }[] = [];
+  private cueList: { time: number; at: number; mech: boolean; soft: boolean }[] = [];
   constructor(public readonly table: BellBeatTable) {}
-  /** 登记一个判定拍：time 离最近拍点 ≤ 35ms（立即生效的招式在过拍那一帧出）就记成那一拍；对不上拍的出招不算判定拍。返回登记的拍点时刻 */
-  addCue(time: number): number | null {
+  /**
+   * 登记一个判定拍：time 离最近拍点 ≤ 35ms（立即生效的招式在过拍那一帧出）就记成那一拍；对不上拍的出招不算判定拍。返回登记的拍点时刻。
+   * 11-26 soft = 首领近战普攻登记的拍（软拍，?off=bellmeleesoft 关时与机制拍无区别）；同一拍机制也登记了 = 机制拍
+   */
+  addCue(time: number, soft = false): number | null {
     const n = this.nearest(time);
     if (Math.abs(n.delta) > 0.035) return null;
     const tm = n.time;
-    if (!this.cueList.some(c => Math.abs(c.time - tm) < 1e-3)) { this.cueList.push({ time: tm, at: this.t }); this.cueList.sort((a, b) => a.time - b.time); }
+    const old = this.cueList.find(c => Math.abs(c.time - tm) < 1e-3);
+    if (old) { if (soft) old.soft = true; else old.mech = true; }
+    else { this.cueList.push({ time: tm, at: this.t, mech: !soft, soft }); this.cueList.sort((a, b) => a.time - b.time); }
     // 只留最近 6 秒以前的（判定看前后一拍，HUD 看过去 0.25 秒）
     while (this.cueList.length && this.cueList[0].time < this.t - 6) this.cueList.shift();
     return tm;
   }
   /** 撤掉判定拍（读条被打断：这一下不会落地） */
-  removeCue(time: number | null | undefined) { if (time == null) return; const i = this.cueList.findIndex(c => Math.abs(c.time - time) < 1e-3); if (i >= 0) this.cueList.splice(i, 1); }
+  removeCue(time: number | null | undefined, soft = false) {
+    if (time == null) return; const i = this.cueList.findIndex(c => Math.abs(c.time - time) < 1e-3); if (i < 0) return;
+    // 11-26 近战软拍开着：只撤自己登记的那一份（近战撤拍不带走同一拍的机制拍，反之亦然）；关着 = 原行为整拍撤掉
+    if (meleeSoftOn()) { const c = this.cueList[i]; if (soft) c.soft = false; else c.mech = false; if (c.mech || c.soft) return; }
+    this.cueList.splice(i, 1);
+  }
+  /** 11-26 这一拍是软拍（只有近战登记、没有机制）；?off=bellmeleesoft = 永远 false */
+  isSoft(time: number) { if (!meleeSoftOn()) return false; const c = this.cueList.find(x => Math.abs(x.time - time) < 1e-3); return !!c && c.soft && !c.mech; }
   /** [from, to] 内的判定拍 */
-  cues(from: number, to: number): { time: number; at: number }[] { return this.cueList.filter(c => c.time >= from - 1e-9 && c.time <= to + 1e-9); }
-  isCue(time: number) { return this.cueList.some(c => Math.abs(c.time - time) < 1e-3); }
-  /** 离 at 最近的判定拍（没有 = null） */
-  nearestCue(at: number): { time: number; delta: number } | null {
-    let best: { time: number; delta: number } | null = null;
-    for (const c of this.cueList) { const d = at - c.time; if (!best || Math.abs(d) < Math.abs(best.delta)) best = { time: c.time, delta: d }; }
+  /** [from, to] 内的判定拍；11-26 hardOnly = 只要机制拍（近战软拍开着时去掉软拍；关着 = 全部）。soft = 软拍 */
+  cues(from: number, to: number, hardOnly = false): { time: number; at: number; soft: boolean }[] {
+    const ms = meleeSoftOn();
+    return this.cueList.filter(c => c.time >= from - 1e-9 && c.time <= to + 1e-9 && !(hardOnly && ms && !c.mech)).map(c => ({ time: c.time, at: c.at, soft: ms && !c.mech }));
+  }
+  isCue(time: number, hardOnly = false) { const ms = meleeSoftOn(); return this.cueList.some(c => Math.abs(c.time - time) < 1e-3 && !(hardOnly && ms && !c.mech)); }
+  /** 离 at 最近的判定拍（没有 = null）；11-26 hardOnly = 只看机制拍（近战软拍关着 = 全部） */
+  nearestCue(at: number, hardOnly = false): { time: number; delta: number; soft: boolean } | null {
+    const ms = meleeSoftOn();
+    let best: { time: number; delta: number; soft: boolean } | null = null;
+    for (const c of this.cueList) { if (hardOnly && ms && !c.mech) continue; const d = at - c.time; if (!best || Math.abs(d) < Math.abs(best.delta)) best = { time: c.time, delta: d, soft: ms && !c.mech }; }
     return best;
   }
-  /** at 之后（含）第一个判定拍 */
-  nextCue(after: number): { time: number; at: number } | null { return this.cueList.find(c => c.time >= after - 1e-9) ?? null; }
+  /** at 之后（含）第一个判定拍；11-26 soft = 软拍 */
+  nextCue(after: number, hardOnly = false): { time: number; at: number; soft: boolean } | null { const ms = meleeSoftOn(); const c = this.cueList.find(x => x.time >= after - 1e-9 && !(hardOnly && ms && !x.mech)); return c ? { time: c.time, at: c.at, soft: ms && !c.mech } : null; }
   get seg(): BeatSegment { const p = this.table.phases; return p[Math.min(this.phase, p.length - 1)] ?? { bpm: 80 }; }
   get period() { return 60 / Math.max(20, this.seg.bpm); }
   get bpm() { return this.seg.bpm; }
@@ -233,16 +254,19 @@ export const newQuantStat = (): QuantStat => ({ n: 0, maxStretchErr: 0, maxWaitR
 
 // ---------------------------------------------------------------- 判定
 export type PerfectKind = 'dodge' | 'heavy';
-/** empty = 按在空拍上（只判定出招拍时：前后一拍内没有首领出招），不算判定、不计完美率 */
-export interface JudgeResult { perfect: boolean; deltaMs: number; beatTime: number; windowMs: number; kind: PerfectKind; dup?: boolean; empty?: boolean }
+/** empty = 按在空拍上（只判定出招拍时：前后一拍内没有首领出招），不算判定、不计完美率；11-26 soft = 判在近战软拍上（只有翻滚会这样） */
+export interface JudgeResult { perfect: boolean; deltaMs: number; beatTime: number; windowMs: number; kind: PerfectKind; dup?: boolean; empty?: boolean; soft?: boolean }
 export const windowFor = (d: BellDifficulty | undefined) => { const T = bellOn('wide') ? BELL_WINDOW_MS : BELL_WINDOW_MS_NARROW; return T[d ?? 'normal'] ?? T.normal; };
 export function judgeAt(clock: BeatClock, at: number, windowMs: number, kind: PerfectKind): JudgeResult {
   if (bellOn('cueonly')) {
     // 只判定出招拍：离最近的判定拍；前后半拍（且至少半个窗口）内没有判定拍 = 空拍（不判定），deltaMs 给离最近普通拍的误差供显示
-    const c = clock.nearestCue(at);
+    // 11-26 近战软拍（?off=bellmeleesoft 关）：重击只看机制拍，软拍上的重击 = 空拍（不判定、不加伤）；翻滚看全部判定拍
+    const c = clock.nearestCue(at, kind === 'heavy');
     if (c && Math.abs(c.delta) <= Math.max(clock.period / 2, windowMs / 2000)) {
       const deltaMs = c.delta * 1000;
-      return { perfect: Math.abs(deltaMs) <= windowMs / 2 + 1e-6, deltaMs, beatTime: c.time, windowMs, kind };
+      const r: JudgeResult = { perfect: Math.abs(deltaMs) <= windowMs / 2 + 1e-6, deltaMs, beatTime: c.time, windowMs, kind };
+      if (c.soft) r.soft = true;
+      return r;
     }
     const n = clock.nearest(at);
     return { perfect: false, deltaMs: n.delta * 1000, beatTime: n.time, windowMs, kind, empty: true };
