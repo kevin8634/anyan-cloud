@@ -1,0 +1,300 @@
+{
+  "schemaVersion": 1,
+  "id": "triple_slash",
+  "length": 2.0,
+  "tracks": [
+    {
+      "kind": "anim",
+      "clips": [
+        {
+          "start": 0.08,
+          "dur": 0.32,
+          "ref": "anim.slash_horizontal"
+        },
+        {
+          "start": 0.56,
+          "dur": 0.34,
+          "ref": "anim.slash_rising"
+        },
+        {
+          "start": 1.06,
+          "dur": 0.94,
+          "ref": "anim.slash_vertical_recover"
+        }
+      ]
+    },
+    {
+      "kind": "hit",
+      "clips": [
+        {
+          "start": 0.3,
+          "dur": 0.05,
+          "module": "hitFeel",
+          "params": {
+            "trigger": "always",
+            "target": 0,
+            "intensity": 1,
+            "hitStop": {
+              "attacker": 0.06,
+              "victim": 0.06,
+              "speed": 0.03,
+              "curve": "hold"
+            },
+            "shake": {
+              "preset": "light",
+              "dir": "hit"
+            },
+            "flash": {
+              "color": "#ffffff",
+              "strength": 0.6,
+              "dur": 0.08
+            },
+            "reaction": "flinch",
+            "sound": "sfx.blade_hit",
+            "beat": {
+              "at": 0.5,
+              "judge": false,
+              "align": "snap"
+            }
+          },
+          "ref": "hit.seg"
+        },
+        {
+          "start": 0.78,
+          "dur": 0.05,
+          "module": "hitFeel",
+          "params": {
+            "trigger": "always",
+            "target": 0,
+            "intensity": 1.1,
+            "hitStop": {
+              "attacker": 0.07,
+              "victim": 0.07,
+              "speed": 0.03,
+              "curve": "linear"
+            },
+            "shake": {
+              "preset": "mid",
+              "dir": "hit"
+            },
+            "flash": {
+              "color": "#ffffff",
+              "strength": 0.7,
+              "dur": 0.1
+            },
+            "knockback": {
+              "distance": 0.4,
+              "height": 0,
+              "dur": 0.15,
+              "curve": "easeOut"
+            },
+            "reaction": "stagger",
+            "rumble": {
+              "strong": 0.2,
+              "weak": 0.5,
+              "dur": 0.12
+            },
+            "sound": "sfx.blade_hit",
+            "beat": {
+              "at": 1.5,
+              "judge": false,
+              "align": "snap"
+            }
+          },
+          "ref": "hit.seg"
+        },
+        {
+          "start": 1.3,
+          "dur": 0.06,
+          "module": "hitFeel",
+          "params": {
+            "trigger": "always",
+            "target": 0,
+            "intensity": 1.4,
+            "hitStop": {
+              "attacker": 0.09,
+              "victim": 0.12,
+              "speed": 0.02,
+              "curve": "easeOut",
+              "bloom": 0.06
+            },
+            "shake": {
+              "preset": "heavy",
+              "dir": "vertical"
+            },
+            "flash": {
+              "color": "#fff2d0",
+              "strength": 1.0,
+              "dur": 0.15
+            },
+            "knockback": {
+              "distance": 1.6,
+              "height": 0.5,
+              "dur": 0.35,
+              "curve": "easeOutBack"
+            },
+            "reaction": "knockdown",
+            "slowmo": {
+              "scale": 0.35,
+              "dur": 0.25,
+              "ease": 0.1,
+              "when": "always"
+            },
+            "blur": {
+              "radial": 0.5,
+              "chroma": 0.3,
+              "dur": 0.2
+            },
+            "rumble": {
+              "strong": 0.8,
+              "weak": 0.6,
+              "dur": 0.25
+            },
+            "sound": "sfx.blade_hit_heavy",
+            "beat": {
+              "at": 2.5,
+              "judge": true,
+              "align": "snap",
+              "tolerance": "normal"
+            }
+          },
+          "ref": "hit.seg"
+        }
+      ]
+    },
+    {
+      "kind": "vfx",
+      "clips": [
+        {
+          "start": 0.2,
+          "dur": 0.5,
+          "ref": "vfx.slash_horizontal",
+          "module": "slashTrail",
+          "params": {
+            "preset": "realistic",
+            "shape": "horizontal",
+            "target": 0,
+            "hit": 0.1,
+            "seed": 101,
+            "width": 0.75,
+            "trail": 0.7,
+            "particles": 700,
+            "anim": "slash1",
+            "animAt": 0.015,
+            "swingWin": [
+              0.19,
+              0.36
+            ]
+          }
+        },
+        {
+          "start": 0.68,
+          "dur": 0.5,
+          "ref": "vfx.slash_rising",
+          "module": "slashTrail",
+          "params": {
+            "preset": "realistic",
+            "shape": "rising",
+            "target": 0,
+            "hit": 0.1,
+            "seed": 202,
+            "width": 0.85,
+            "trail": 0.75,
+            "particles": 800,
+            "anim": "slash2",
+            "animAt": 0.483,
+            "animReverse": true,
+            "sweep": 165,
+            "reach": 2.4,
+            "swingWin": [
+              0.21,
+              0.37
+            ],
+            "animEnd": 0.42,
+            "animHold": 0.22,
+            "animOut": 0.08
+          }
+        },
+        {
+          "start": 1.18,
+          "dur": 0.75,
+          "ref": "vfx.slash_vertical",
+          "module": "slashTrail",
+          "params": {
+            "preset": "realistic",
+            "shape": "vertical",
+            "target": 0,
+            "hit": 0.12,
+            "seed": 303,
+            "width": 0.85,
+            "trail": 0.85,
+            "particles": 1100,
+            "heavy": 1,
+            "recover": true,
+            "anim": "slash3",
+            "animAt": 1.015,
+            "swingWin": [
+              0.19,
+              0.37
+            ]
+          }
+        },
+        {
+          "start": 1.3,
+          "dur": 0.7,
+          "ref": "vfx.impact_embers",
+          "module": "embers",
+          "params": {
+            "at": 0,
+            "radius": 1.3
+          }
+        }
+      ]
+    },
+    {
+      "kind": "sfx",
+      "clips": [
+        {
+          "start": 0.2,
+          "dur": 0.3,
+          "ref": "sfx.blade_whoosh"
+        },
+        {
+          "start": 0.3,
+          "dur": 0.3,
+          "ref": "sfx.blade_hit"
+        },
+        {
+          "start": 0.68,
+          "dur": 0.3,
+          "ref": "sfx.blade_whoosh"
+        },
+        {
+          "start": 0.78,
+          "dur": 0.3,
+          "ref": "sfx.blade_hit"
+        },
+        {
+          "start": 1.18,
+          "dur": 0.3,
+          "ref": "sfx.blade_whoosh_heavy"
+        },
+        {
+          "start": 1.3,
+          "dur": 0.6,
+          "ref": "sfx.blade_hit_heavy"
+        }
+      ]
+    },
+    {
+      "kind": "event",
+      "clips": [
+        {
+          "start": 1.95,
+          "ref": "event.end"
+        }
+      ]
+    }
+  ],
+  "castAlign": "next"
+}

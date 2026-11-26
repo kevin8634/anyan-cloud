@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "locale": "en",
+  "entries": {
+    "ability.whirlwind.name": "Whirlwind",
+    "ability.whirlwind.desc": "Spin to hit all nearby enemies repeatedly.",
+    "ability.charge.name": "Charge",
+    "ability.charge.desc": "Rush to a target and stun it.",
+    "ability.heroic_strike.name": "Heroic Strike",
+    "ability.heroic_strike.desc": "A heavy single-target blow.",
+    "ability.sunder.name": "Sunder",
+    "ability.sunder.desc": "Shred the target's armor for 10 s.",
+    "ability.fireball.name": "Fireball",
+    "ability.fireball.desc": "Hurl a fireball that damages enemies in an area.",
+    "ability.frost_nova.name": "Frost Nova",
+    "ability.frost_nova.desc": "Freeze nearby enemies for 2 s.",
+    "ability.arcane_beam.name": "Arcane Beam",
+    "ability.arcane_beam.desc": "Channel a sustained beam.",
+    "ability.chain_lightning.name": "Chain Lightning",
+    "ability.chain_lightning.desc": "Lightning jumps between up to 4 enemies.",
+    "ability.multishot.name": "Multishot",
+    "ability.multishot.desc": "Fire 5 arrows in a cone.",
+    "ability.poison_arrow.name": "Poison Arrow",
+    "ability.poison_arrow.desc": "Deals 3% max HP per second on hit.",
+    "modifier.whirlwind_tempest.name": "Heart of the Storm",
+    "modifier.whirlwind_tempest.desc": "{ability:whirlwind} radius +1.",
+    "ability.star_fall.name": "Thunder Prison: Starfall",
+    "ability.star_fall.desc": "Charge lightning into the blade and leap down: the rune circle bursts, the shockwave and cracked earth hit all enemies in the radius, and residual lightning jumps to up to 3 enemies.",
+    "ability.triple_slash.name": "Triple Slash",
+    "ability.triple_slash.desc": "Three blade arcs — horizontal cut, rising slash, overhead chop — each hit with hit-stop and screen shake; the third is the heaviest. Switch the trail preset (realistic / ink / ink_ember / ink_ghost / ink_blood) via params.preset on the timeline vfx clips."
+  }
+}

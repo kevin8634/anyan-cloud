@@ -44,6 +44,7 @@ import { SET_BONUSES } from '../data/warrior';
 import { DUNGEON_SETS } from '../data/dungeon_new';
 import { LOOT_DATA, LOOT_TABLES } from '../data/loot';
 import { CLASSES, ClassDef, ClassId, skillBookData, isClassAvailable } from '../data/classes';
+import { cwInit, cwFrame } from './cwlink';   // Castwright 联调（build --cw 且 ?cw=1 才生效；默认构建换成空替身 cwlink_off.ts）
 import { SkillBook } from '../core/SkillBook';
 import { TOME_ID, TOME_LEVELS } from '../data/skillbook';
 import { rm3dFrame, rm3dActive, rm3dDebug } from './raidmap3d';
@@ -2213,6 +2214,7 @@ function step(nowMs: number, forced: boolean) {
   nightRimTick(rawDt, mirrorMoon ? 0.85 : nightness(), (function* () { for (const e of enemies) if (e.alive && e.z === zone) yield e; })());   // 11-18 Rhett「夜间怪物也要有亮度」
   nightGlowTick(rawDt, mirrorMoon ? 0.6 : nightness(), started && (zone === 'world' || zone === 'field' || isWildId(zone)), player ? player.pos : null);   // 11-18 夜间人物暖光 + 漂浮光点
   particles.update(dt);
+  cwFrame(rawDt);   // Castwright 联调（空替身 = 空函数）
   if (player) { updateCamera(rawDt); if (recUpdate(recDt) || photoUpdate()) sky.position.copy(camera.position); updateFloats(rawDt); updatePlates(); }
   { const zk = String(zone);   // 11-16 各图画风表（map_look.ts）：调色 / 空气 / 体积光按气候
     if (zk !== lastGrade) { lastGrade = zk; const lk = setMapLook(zk); pipeline.setGrade(lk.grade); pipeline.setLook(lk); ssSetSunLock(lk.sunEl); sun.shadow.intensity = lk.shK; } }   // 11-17f DLC 光影：阴影浓度按图（?off=dlclight）
@@ -2503,6 +2505,11 @@ async function boot() {
     stow: { info: () => stowInfo(player.rig), force: (f?: 'drawn' | 'stowed') => stowForce(player.rig, f), clip: (n: string) => player.rig.anim?.clipName(n as never) ?? '', act: () => ({ age: player.rig.anim?.actAge ?? null, last: player.rig.anim?.lastAct ?? null }), combat: () => stowCombat, after: STOW_AFTER },   // v1.2.48
     floatCount: () => floats.length, gearSummary: () => gearSummary(player.rig), refreshGear, gearDebug, spawnLoot, floatPoolSize: () => floatPool.length + floats.length, combatText,
   };
+  // Castwright 联调（开关关时 cwInit 直接返回）
+  cwInit({ scene, camera, skillTables: () => Object.values(CLASSES).map(c => c.skills),
+    player: () => (player ? { pos: player.pos, yaw: player.rig.root.rotation.y } : null),
+    enemiesNear: (p, r) => enemies.filter(e => e.alive && e.z === zone && Math.hypot(e.pos.x - p.x, e.pos.z - p.z) <= r).slice(0, 8).map(e => ({ pos: e.pos, h: 1.2 })),
+    shake: a => feel.kick(a), hitStop: (d, k) => { if (feel.settings.hitStop && d > feel.stop) { feel.stop = d; feel.stopScale = k; } }, refresh: () => { if (player) syncCharacter(); }, ctx: C });
 }
 loop();
 boot();
