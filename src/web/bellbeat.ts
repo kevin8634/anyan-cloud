@@ -5,9 +5,10 @@
 // 只用现有管线：GameAudio.extTone（合成钟声，非整数泛音）、bossfx.shockwave / pillar、vfx.fx / live、models.makeRing、three 程序几何；不加外部资源。
 // 开关：?off=bellbeat 全关（不建 DOM、不建网格、不判定，首领也不量化）；子开关 bellquant / bellburst / bellfeel / bellhud / bellring / bellsfx / bellfx / skillfeel / bellheavy / bellwide（窗口回到 200 / 150）/ bellcueonly（每拍都判定）/ bellcue2（金环前 1 拍收缩、首领不提前定拍）
 //   / bellslow（完美翻滚子弹时间 + 径向模糊）/ bellcam（钟鸣爆发镜头特写）；设置「战斗特写」关 = 等同 bellslow + bellcam
+//   / 11-26 bellphase（钟声与配乐相位对齐：开战对齐 + 顿帧落后后在空档重新对齐）
 import * as THREE from 'three';
 import type { Ctx, Enemy } from './main';
-import { BELL, BELL_RULES, BellBeatFight, BellListener, BellSource, BellTone, BeatTick, JudgeResult, bellActive, bellFlagsFromOff, bellOn, cueLeadBeats } from '../core/BellBeat';
+import { BELL, BELL_RULES, BeatClock, BellBeatFight, BellListener, BellSource, BellTone, BeatTick, JudgeResult, bellActive, bellFlagsFromOff, bellOn, cueLeadBeats, setBellPhaseHook } from '../core/BellBeat';
 import { SKILL_FEEL } from '../core/SkillFeel';
 import { FEEL_TABLE, slowCurve } from '../core/HitFeel';
 import { BELL_CAM, bellBouncePose, blurOf, camWeight } from '../core/BellCam';
@@ -255,6 +256,38 @@ export function bellCamFrame() {
   camera.fov *= 1 - (1 - BELL_CAM.camFov) * w; camera.updateProjectionMatrix();
 }
 
+// ---------------------------------------------------------------- 11-26 钟声与配乐相位对齐（?off=bellphase）
+// 配乐相位零点记成真实时间（performance.now，秒）：曲目 = 播放起点（currentTime 倒推），程序化音乐 = 小节起点；表里 offset 秒加在零点之后。
+// 钟走「游戏时间」（含顿帧，判定公平性要求），配乐走真实时间：每次顿帧钟就比配乐慢一点。
+// 开战建钟时（还没有判定拍）立刻对齐；之后每帧算偏差，超过 15ms 且没有未过完的判定拍时（钟鸣处决、首领走开等空档）重新对齐。
+const phase = { zeroReal: null as number | null, guess: false, key: '', aligned: 0, blocked: 0, lastErrMs: 0, src: '' as string };
+const realNow = () => performance.now() / 1000;
+/** 读配乐相位 → 零点（真实时间）；没有音乐 = null */
+function musicZeroReal(): { zero: number; src: string; bar?: number } | null {
+  const m = CX?.audio?.musicPhase?.(); if (!m) return null;
+  return { zero: realNow() - m.sec, src: `${m.src}:${m.name}${m.bpm ? '@' + m.bpm : ''}`, bar: m.bar };
+}
+/** 开战建钟时（core 回调，还没有判定拍）：曲目还在加载 = 先当作「现在开始播」（加载延迟会造成偏差，开播后在空档里纠正） */
+function onPhaseEngage(clock: BeatClock, key: string) {
+  const z = musicZeroReal();
+  phase.key = key; phase.guess = !z; phase.zeroReal = z ? z.zero : realNow(); phase.src = z?.src ?? '（曲目未开播，按开战时刻）';
+  const off = clock.table.offset ?? 0;
+  if (clock.alignPhase(clock.t - (realNow() - phase.zeroReal) + off)) phase.aligned++;
+}
+/** 每帧：重新读零点（曲目开播 / 循环 / 换曲会变），钟落后超过 15ms 就在空档对齐 */
+function phaseFrame(src: BellSource) {
+  if (!bellOn('phase') || phase.key !== src.key || phase.zeroReal === null) return;
+  const z = musicZeroReal();
+  if (z) {
+    // 曲目开播 / 循环回到开头 / 换了曲 → 新零点；程序化音乐每小节读到的零点差整小节，算同一个零点（不然每小节都要重新对齐）
+    let d = z.zero - phase.zeroReal; if (z.bar) d = ((d % z.bar) + z.bar * 1.5) % z.bar - z.bar / 2;
+    if (phase.guess || z.src !== phase.src || Math.abs(d) > 0.05) { phase.zeroReal = z.zero; phase.guess = false; phase.src = z.src; }
+  }
+  const c = src.clock, zero = c.t - (realNow() - phase.zeroReal) + (c.table.offset ?? 0);
+  const err = c.phaseErr(zero); phase.lastErrMs = Math.round(err * 1000);
+  if (Math.abs(err) > 0.015) { if (c.alignPhase(zero)) phase.aligned++; else phase.blocked++; }
+}
+
 // ---------------------------------------------------------------- 难度（脚本首领登记时自带；BossBrain 首领按当前副本补）
 function webDiff(): BellDifficulty { return (dgxRun()?.diff as BellDifficulty | undefined) ?? 'normal'; }
 
@@ -309,8 +342,9 @@ export function bindBellBeat(c: Ctx) {
   if (!BELL.on) return;
   buildHud();
   loadSkillFeelFromEnv();
+  setBellPhaseHook(onPhaseEngage);   // 11-26 钟声与配乐相位对齐（bellPhaseEngage 里看 ?off=bellphase）
   (window as unknown as { __bellbeat?: unknown }).__bellbeat = {
-    flags: BELL, get fight() { return fight; }, get stats() { return fight?.stats ?? null; },
+    flags: BELL, get fight() { return fight; }, get stats() { return fight?.stats ?? null; }, get phase() { return { ...phase }; },
     loadSkillFeel: (json: unknown) => SKILL_FEEL.load(json), skillFeel: SKILL_FEEL,
   };
 }
@@ -329,6 +363,7 @@ export function bellTick(dt: number) {
   const crossed = t > lastT ? src.clock.beats(lastT + 1e-9, t) : [];
   lastT = t;
   fight.update(dt, crossed);
+  phaseFrame(src);   // 11-26 钟声与配乐相位对齐（?off=bellphase）
   hudFrame(src); ringFrame(src);
 }
 

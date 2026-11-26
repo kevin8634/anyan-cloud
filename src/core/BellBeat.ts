@@ -24,16 +24,18 @@
 //              萨穆尔冲锋起步与冲锋路径红圈同一拍；妮丝烈焰牵引读条吸拍；熔岩之潮等推进红圈按整拍排开；core/BellScript.ts）
 //   bellcue2raid 只关「脚本首领提前定拍」（11-26：raid.ts 首领冷却到期选中机制时就定好 ≥ 2 拍后的落地拍并登记判定拍，到点再出（等待 ≤ 冷却 15%），
 //              等不起退回原吸拍；金环能完整提前 2 拍收缩；core/BellScript.ts）
+//   bellphase  只关「钟声与配乐相位对齐」（11-26：开战时让首领钟的小节第 0 拍落在该首领战斗配乐的相位零点上——曲目 = 播放起点，程序化 = 小节起点；
+//              表里可选 offset 秒；之后钟比配乐慢了（顿帧）就在没有未过判定拍的空档重新对齐；只有表现层（web）接配乐，命令行 / 训练场无配乐）
 //   bellcueonly 只关「只判定出招拍」（11-25 第三轮：只有首领出招对齐的拍点——红圈落地 / 读条完成 / 立即生效的机制——算判定拍，空拍不判定）→ 每一拍都判定
 import type { CombatUnit, Pos } from './Combat';
 
 // ---------------------------------------------------------------- 开关
-export interface BellFlags { on: boolean; quant: boolean; judge: boolean; burst: boolean; feel: boolean; hud: boolean; ring: boolean; sfx: boolean; fx: boolean; skillfeel: boolean; heavy: boolean; wide: boolean; cueonly: boolean; cue2: boolean; slow: boolean; cam: boolean; melee: boolean; special: boolean; cue2raid: boolean }
+export interface BellFlags { on: boolean; quant: boolean; judge: boolean; burst: boolean; feel: boolean; hud: boolean; ring: boolean; sfx: boolean; fx: boolean; skillfeel: boolean; heavy: boolean; wide: boolean; cueonly: boolean; cue2: boolean; slow: boolean; cam: boolean; melee: boolean; special: boolean; cue2raid: boolean; phase: boolean }
 export const BELL_SUBFLAGS: Record<Exclude<keyof BellFlags, 'on' | 'judge'>, string> = {
-  quant: 'bellquant', burst: 'bellburst', feel: 'bellfeel', hud: 'bellhud', ring: 'bellring', sfx: 'bellsfx', fx: 'bellfx', skillfeel: 'skillfeel', heavy: 'bellheavy', wide: 'bellwide', cueonly: 'bellcueonly', cue2: 'bellcue2', slow: 'bellslow', cam: 'bellcam', melee: 'bellmelee', special: 'bellspecial', cue2raid: 'bellcue2raid',
+  quant: 'bellquant', burst: 'bellburst', feel: 'bellfeel', hud: 'bellhud', ring: 'bellring', sfx: 'bellsfx', fx: 'bellfx', skillfeel: 'skillfeel', heavy: 'bellheavy', wide: 'bellwide', cueonly: 'bellcueonly', cue2: 'bellcue2', slow: 'bellslow', cam: 'bellcam', melee: 'bellmelee', special: 'bellspecial', cue2raid: 'bellcue2raid', phase: 'bellphase',
 };
 /** 全局开关（默认全开；命令行模拟 / 表现层按需改） */
-export const BELL: BellFlags = { on: true, quant: true, judge: true, burst: true, feel: true, hud: true, ring: true, sfx: true, fx: true, skillfeel: true, heavy: true, wide: true, cueonly: true, cue2: true, slow: true, cam: true, melee: true, special: true, cue2raid: true };
+export const BELL: BellFlags = { on: true, quant: true, judge: true, burst: true, feel: true, hud: true, ring: true, sfx: true, fx: true, skillfeel: true, heavy: true, wide: true, cueonly: true, cue2: true, slow: true, cam: true, melee: true, special: true, cue2raid: true, phase: true };
 /** 按 ?off= 列表设开关：含 bellbeat → 全关；其余按子开关名逐项关 */
 export function bellFlagsFromOff(off: string | string[]) {
   const list = (Array.isArray(off) ? off : off.split(',')).map(s => s.trim().toLowerCase()).filter(Boolean);
@@ -76,6 +78,11 @@ export interface BellBeatTable {
   tone?: BellTone;          // 钟声音色（表现层）
   source: 'derived' | 'hand';   // derived = 按技能节奏自动推导；hand = 手写（钟系首领）
   note?: string;
+  /**
+   * 11-26 相位偏移（秒，可选，默认 0；?off=bellphase 不用）：配乐没有 BPM / 节拍元数据，钟声以配乐播放起点为相位零点，
+   * offset = 零点之后多少秒是钟的小节第 0 拍（曲目开头有前奏 / 弱起时填，实机听了再填）
+   */
+  offset?: number;
 }
 
 /** 按首领原有节奏推导：拍长取 0.55~0.95 秒内能整除「两次机制最小间隔」的那个，阶段越后越快（speedMul / 阶段序号） */
@@ -138,6 +145,19 @@ export class BeatClock {
     this.phase = i; this.anchor = nb;
   }
   reset() { this.t = 0; this.phase = 0; this.anchor = 0; this.beatNo = 0; this.cueList.length = 0; }
+  /** 11-26 小节长（秒） */
+  get barLen() { return this.bar * this.period; }
+  /** 11-26 拍格相位离 zero（时钟时间，可为负）差多少秒：折到 ±半小节（0 = 小节第 0 拍正落在 zero 的整小节倍数上） */
+  phaseErr(zero: number): number { const L = this.barLen, d = ((this.anchor - zero) % L + L) % L; return d > L / 2 ? d - L : d; }
+  /**
+   * 11-26 相位对齐（?off=bellphase）：挪拍格让小节第 0 拍落在 zero 的整小节倍数上。还有没过完的判定拍（拍点在 0.3 秒前之后）时不动
+   * ——已登记的拍是首领已经定好的出招时刻，不能跟着挪；返回是否挪了
+   */
+  alignPhase(zero: number): boolean {
+    if (this.cueList.some(c => c.time > this.t - 0.3)) return false;
+    const L = this.barLen; this.anchor = zero + Math.floor((this.t - zero) / L) * L;
+    return true;
+  }
 
   /** [from, to] 内的拍点（含重拍标记） */
   beats(from: number, to: number): BeatTick[] {
@@ -168,6 +188,12 @@ export class BeatClock {
   }
   get count() { return this.beatNo; }
 }
+
+/** 11-26 相位对齐钩子：首领开战建好钟（还没有任何判定拍）时调用；表现层（web/bellbeat.ts）设，读当前配乐相位。命令行 / 训练场不设 = 不对齐 */
+let phaseHook: ((clock: BeatClock, key: string) => void) | null = null;
+export function setBellPhaseHook(f: typeof phaseHook) { phaseHook = f; }
+/** BossBrain / 脚本首领开战时调用（?off=bellphase 关） */
+export function bellPhaseEngage(clock: BeatClock, key: string) { if (BELL.on && BELL.phase && phaseHook) phaseHook(clock, key); }
 
 // ---------------------------------------------------------------- 出招量化
 export interface AlignPlan { lead: number; impact: number; stretch: number }

@@ -52,7 +52,7 @@ import { STORY_KILL, STORY_FINAL_QUEST, STORY_SCALE_FLOOR, STORY_BOSS_NAME } fro
 import { showEnding } from './ending';
 import { isoWeek, weekRange, weekSeed, weekMuts, WeeklySave, newWeeklySave, loadWeekly, addWeekRun, board as weekBoard, WEEK_REWARDS } from '../core/Weekly';   // v0.8.2
 import { ABYSS, MUTS, MutId, PathKind, PATHS } from '../data/abyss';
-import { BELL, BeatClock, BellDifficulty, bellEngage, bellDisengage } from '../core/BellBeat';   // 11-25 钟鸣节拍战（?off=bellbeat 全关，?off=bellquant 只关出招对齐）
+import { BELL, BeatClock, BellDifficulty, bellEngage, bellDisengage, bellPhaseEngage } from '../core/BellBeat';   // 11-25 钟鸣节拍战（?off=bellbeat 全关，?off=bellquant 只关出招对齐）
 import { bellTableForRaid } from '../data/bell_beats';
 import { BellScript } from '../core/BellScript';   // 11-26 脚本首领钟声计时抽到 core（模拟共用）：吸拍 / 冷却放行 / 立即生效机制对拍 / 推进红圈
 import { abyssShowChoices, abyssHideChoices, abyssRender, openAbyss, abyssShowDarkPick, abyssDarkPending } from './abyss_ui';
@@ -762,6 +762,7 @@ abstract class RaidBoss {
     this.bs.dropPlans();
     const clock = this.bs.clock = new BeatClock(bellTableForRaid(this.def.id, this.def.name, this.def.interval, Math.max(this.def.phases.length, this.ticks.length + 1)));
     clock.setPhase(this.phase); clock.t = 0;
+    bellPhaseEngage(clock, this.def.id);   // 11-26 钟声与配乐相位对齐（?off=bellphase）
     const diff: BellDifficulty = run?.hell ? 'hell' : run?.aby ? (run.aby.plan.floor > 10 ? 'heroic' : 'normal') : (dgxRun()?.diff ?? 'normal');
     bellEngage({ key: this.def.id, clock, unit: this.unit, diff, quant: this.bellQuant,
       onExec: sec => { this.bs.dropPlans(); this.bellExec = Math.max(this.bellExec, sec); this.stun = Math.max(this.stun, sec); if (this.cast) { const c = this.cast; this.cast = null; this.bell?.removeCue(c.bellCue); this.endCastFx(true); c.onBreak?.(); } } });

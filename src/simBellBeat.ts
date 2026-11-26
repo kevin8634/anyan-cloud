@@ -11,7 +11,8 @@
 import { CombatUnit, CombatWorld, EffectSystem, StatusSet, Pos, Faction } from './core/Combat';
 import { BossBrain, BossDef } from './core/BossBrain';
 import { DodgeRoll, DEFAULT_DODGE } from './core/Dodge';
-import { BELL, BELL_RULES, BellBeatFight, BeatClock, BellDifficulty, bellActive, bellClearAll, snapDelay, windowFor } from './core/BellBeat';
+import { BELL, BELL_RULES, BellBeatFight, BeatClock, BellDifficulty, bellActive, bellClearAll, setBellPhaseHook, snapDelay, windowFor } from './core/BellBeat';
+import { FEEL_TABLE } from './core/HitFeel';
 import { BOSS_GROK, BOSS_GROK_HP, GROK_NIGHTMARE } from './data/dungeon_darkrock';
 import { BOSS_ROTROOT, BOSS_ROTROOT_HP, ROTROOT_NIGHTMARE } from './data/dungeon_swamp';
 import { applyNightmareMechanic } from './data/dungeon_plus';
@@ -40,7 +41,9 @@ interface FightResult { ttk: number; killed: boolean; empty: number; cueN: numbe
   q: { n: number; stretch: number; wait: number; impactMs: number; unaligned: number }; mechPerMin: number;
   cov: { mech: number; mechCue: number; melee: number; meleeCue: number; mStretch: number; mWait: number } }
 
-function fight(def: BossDef, bossHp: number, mode: Mode, seed: number, diff: BellDifficulty = 'normal'): FightResult {
+/** 11-26 相位模拟（fight 的可选参数）：配乐按真实时间走，钟按游戏时间走（每次顿帧落后 stop × 0.92）；开战对齐，之后偏差 > 15ms 时在空档对齐（同 web/bellbeat.ts phaseFrame） */
+interface PhaseSim { music0: number; frames: number; sync: number; aligned: number; blocked: number; maxErr: number }
+function fight(def: BossDef, bossHp: number, mode: Mode, seed: number, diff: BellDifficulty = 'normal', ph?: PhaseSim): FightResult {
   BELL.on = mode !== 'off'; BELL.judge = BELL.quant = BELL.burst = BELL.on;
   bellClearAll();
   let s1 = seed * 7919 + 13, s2 = seed * 104729 + 7;
@@ -65,9 +68,14 @@ function fight(def: BossDef, bossHp: number, mode: Mode, seed: number, diff: Bel
   let basicCd = 0, heavyCd = 1, heavyAt: number | null = null, rollPlan: number | null = null, intCd = 0, castSeen: number | null = null;
   let f: BellBeatFight | null = null;
   const dt = 1 / 60;
+  // 11-26 相位模拟：realT = 真实时间；music0 = 配乐零点在开战前多少秒（随机相位）
+  let realT = 0, zeroReal = 0;
+  const lag = (stop: number) => { if (ph) realT += stop * (1 - 0.08); };
+  if (ph) setBellPhaseHook(clock => { zeroReal = realT - ph.music0; if (clock.alignPhase(clock.t - (realT - zeroReal))) ph.aligned++; });
   const cueSeen = new Set<number>(); let cueN = 0, cueEarly = 0, cueLeadSum = 0;   // 判定拍提前多少拍可见（登记时刻 → 拍点）
   const window = windowFor(diff);
   for (; t < 900 && b.alive; t += dt) {
+    if (ph) realT += dt;
     bb.update(dt, p);
     fx.update(dt);   // EffectSystem.update 里会推进双方状态（无敌帧 / 眩晕 / 易伤），不要再手动 tick
     const src = BELL.on ? bellActive() : null;
@@ -98,7 +106,7 @@ function fight(def: BossDef, bossHp: number, mode: Mode, seed: number, diff: Bel
     // ---- 输出（翻滚中不出手）
     basicCd -= dt; heavyCd -= dt;
     if (!dr.rolling) {
-      if (basicCd <= 0) { fx.dealDamage(b, base, 'physical', p); basicCd = 1.2; }
+      if (basicCd <= 0) { fx.dealDamage(b, base, 'physical', p); basicCd = 1.2; lag(FEEL_TABLE.hit.stop); }
       if (heavyCd <= 0 && heavyAt === null) {
         if ((mode === 'rhythm' || mode === 'farm') && f) {
           if (BELL.cueonly) {
@@ -112,15 +120,21 @@ function fight(def: BossDef, bossHp: number, mode: Mode, seed: number, diff: Bel
         } else heavyAt = t;
       }
       if (heavyAt !== null && t >= heavyAt) { fx.dealDamage(b, base * 3.5 * (f?.heavyDamageMul() ?? 1), 'physical', p);   // 完美重击 +perfectHeavyDmg（?off=bellheavy / BELL_OFF=bellheavy 关）
-        f?.judge('heavy'); heavyCd = 5; heavyAt = null; }
+        const jr = f?.judge('heavy'); lag(FEEL_TABLE.heavy.stop * (jr?.perfect ? BELL_RULES.perfectStopMul : 1)); heavyCd = 5; heavyAt = null; }
     }
     // ---- 回响满了立刻爆发（随手打法也会按：系统提示了）
     if (f) {
       const crossed: never[] = [];
       f.update(dt, crossed);
-      if (f.burstReady) f.burst(p.pos, world.units());
+      if (f.burstReady && f.burst(p.pos, world.units())) lag(FEEL_TABLE.ultimate.stop);
+      if (ph && src) {
+        const c = src.clock, zero = c.t - (realT - zeroReal), err = c.phaseErr(zero);
+        ph.frames++; if (Math.abs(err) <= 0.03) ph.sync++; ph.maxErr = Math.max(ph.maxErr, Math.abs(err));
+        if (Math.abs(err) > 0.015) { if (c.alignPhase(zero)) ph.aligned++; else ph.blocked++; }
+      }
     }
   }
+  if (ph) setBellPhaseHook(null);
   const st = f?.stats;
   const q = bb.quant;
   return { ttk: t, killed: !b.alive, empty: st?.empty ?? 0, cueN, cueEarly, cueLeadSum, judged: st?.judged ?? 0, perfect: st?.perfect ?? 0, perfDodge: st?.perfectDodge ?? 0, perfHeavy: st?.perfectHeavy ?? 0, echo: st?.echoGained ?? 0, bursts: st?.bursts ?? 0,
@@ -137,7 +151,7 @@ const ONLY1 = process.argv.includes('--fights');
 const PATIENCE = (() => { const a = process.argv.find(x => x.startsWith('--patience=')); return a ? +a.slice(11) : 3; })();
 if (PATIENCE !== 3) console.log(`（敏感度：踩拍型重击最多等 ${PATIENCE} 秒对判定拍）`);
 /** 11-26 新增统计（判定拍覆盖率等）：任一 11-26 新开关开着、或 --cov 时才打印——四个新开关全关时输出与 6c1524f 逐字节一致 */
-const EXT = process.argv.includes('--cov') || BELL.melee || BELL.special || BELL.cue2raid;
+const EXT = process.argv.includes('--cov') || BELL.melee || BELL.special || BELL.cue2raid || BELL.phase;
 const covAgg: Record<string, { mech: number; mechCue: number; melee: number; meleeCue: number }> = {};
 let worstMStretch = 0, worstMWait = 0;
 // ---------------------------------------------------------------- 1. 一对一首领战
@@ -274,6 +288,24 @@ if (EXT) {
   console.log(`    机制判定拍覆盖率 ${pct(cue / Math.max(1, mech))}（${cue}/${mech}）  推进红圈 ${sq} 排：落在拍上 ${pct(sb / Math.max(1, sq))}、与上一排挤在同一拍 ${pct(ss / Math.max(1, sq))}  判定拍 ${cn} 个，≥ 2 拍提前可见 ${pct(ce / Math.max(1, cn))}`);
   console.log(`    提前定拍（bellcue2raid ${BELL.cue2raid ? '开' : '关'}）：定拍 ${pn} 次，等不起退回原逻辑 ${pf} 次，作废撤拍 ${pd} 次`);
   check(wst <= BELL_RULES.quantTol + 1e-9 && wwait <= BELL_RULES.quantTol + 1e-9, `脚本首领：吸拍伸缩最大 ${pct(wst)}、等拍最长占冷却 ${pct(wwait)}（都 ≤ 15%）`);
+}
+
+if (EXT) {
+  // 11-26 钟声与配乐相位：开战对齐后，钟（游戏时间，含顿帧）与配乐（真实时间）的偏差 ≤ 30ms 的时间占比；对齐只在没有未过完的判定拍时进行
+  console.log(`\n  [11-26] 钟声与配乐相位（bellphase ${BELL.phase ? '开' : '关'}；命令行没有配乐：配乐零点随机、按真实时间走，钟每次顿帧落后 stop × 0.92）：`);
+  if (!BELL.phase) console.log('    bellphase 关：开战不对齐，不重新对齐');
+  else for (const m of ['naive', 'rhythm'] as Mode[]) {
+    let fr = 0, sy = 0, al = 0, bl = 0, mx = 0, ttk = 0, n = 0;
+    for (const B of BOSSES) for (const sd of SEEDS.slice(0, 5)) {
+      const ph: PhaseSim = { music0: ((sd * 0.618) % 1) * 3, frames: 0, sync: 0, aligned: 0, blocked: 0, maxErr: 0 };
+      const r = fight(B.def, B.hp, m, sd, B.diff ?? 'normal', ph); fr += ph.frames; sy += ph.sync; al += ph.aligned; bl += ph.blocked; mx = Math.max(mx, ph.maxErr); ttk += r.ttk; n++;
+    }
+    console.log(`    ${MODE_NAME[m]}：同相（|偏差| ≤ 30ms）时间 ${pct(sy / Math.max(1, fr))}，对齐 ${(al / n).toFixed(1)} 次 / 场，想对齐但有未过判定拍 ${(bl / n / 60).toFixed(1)} 秒 / 场，最大偏差 ${(mx * 1000).toFixed(0)}ms，TTK ${(ttk / n).toFixed(1)}s`);
+  }
+  { const c = new BeatClock({ key: 'p', name: 'p', source: 'hand', phases: [{ bpm: 80 }] }); c.update(1.234); const z = -0.37;
+    const ok1 = c.alignPhase(z) && Math.abs(c.phaseErr(z)) < 1e-9 && Math.abs(((c.nextBeat(c.t) - z) / c.period) % 1) < 1e-6;
+    c.addCue(c.nextBeat(c.t + 0.5)); const ok2 = !c.alignPhase(z + 0.2);
+    check(ok1 && ok2, '相位对齐：拍格穿过配乐零点（整小节）；还有未过的判定拍时不挪拍格'); }
 }
 
 if (ONLY1) { console.log(fails ? `\n${fails} 项未通过` : '\n全部通过'); if (fails) process.exitCode = 1; }

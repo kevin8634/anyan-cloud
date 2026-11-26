@@ -148,6 +148,20 @@ export class GameAudio {
     const now = this.ctx.currentTime, g = this.combatGain.gain;
     g.cancelScheduledValues(now); g.setValueAtTime(g.value, now); g.linearRampToValueAtTime(on ? 1 : 0, now + (on ? 0.8 : 2.5));
   }
+  /**
+   * 11-26 钟鸣节拍战「钟声与配乐相位对齐」：当前背景音乐离它的相位零点过了多少秒（真实时间）。
+   *   曲目（mp3，无 BPM / 节拍元数据）：零点 = 播放起点（currentTime）；
+   *   程序化音乐（步进音序器，主题 BPM 已知）：零点 = 当前小节（16 个 16 分音符）的起点。
+   * 没有音乐 / 音频没解锁 / 曲目还在加载 = null。
+   */
+  musicPhase(): { sec: number; src: 'track' | 'proc'; name: string; bpm?: number; bar?: number } | null {
+    if (this.trackOn) { const p = this.tracks.position(); return p ? { sec: p.sec, src: 'track', name: p.name } : null; }
+    const c = this.ctx; if (!c || this.muted || this.theme === 'none') return null;
+    const bpm = BPM[this.theme] ?? 88, stepDur = 60 / bpm / 4;
+    const sNow = this.step - (this.nextStep - c.currentTime) / stepDur;   // 现在正在响的是第几个 16 分音符（音序器提前 0.15 秒排程）
+    const inBar = ((sNow % 16) + 16) % 16;
+    return { sec: inBar * stepDur, src: 'proc', name: this.theme, bpm, bar: 16 * stepDur };
+  }
   /** v0.8.4：强制主题（结局过场期间不被场景音乐覆盖），null 取消 */
   held: Theme | null = null; private want: Theme = 'none';
   hold(t: Theme | null) { this.held = t; const w = this.want; this.theme = 'none' as Theme; this.setTheme(w); }
@@ -813,6 +827,12 @@ export class TrackPlayer {
       this.write();
       if (!busy) { window.clearInterval(this.timer!); this.timer = null; }
     }, 50);
+  }
+  /** 11-26 钟声相位对齐：当前曲目已播放到第几秒（没在播 / 还没加载到能播 = null）。曲目没有 BPM 元数据，相位零点 = 播放起点（循环时回到 0） */
+  position(): { name: string; sec: number } | null {
+    const n = this.cur; if (!n) return null;
+    const a = this.els.get(n); if (!a || a.paused || a.readyState < 2) return null;
+    return { name: n, sec: a.currentTime };
   }
   /** 测试用：各曲目状态 */
   state() { const o: Record<string, { lvl: number; paused: boolean; vol: number }> = {}; this.els.forEach((a, n) => { o[n] = { lvl: +(this.lvl.get(n) ?? 0).toFixed(2), paused: a.paused, vol: +a.volume.toFixed(3) }; }); return { cur: this.cur, bad: [...this.bad], tracks: o }; }

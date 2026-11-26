@@ -67,13 +67,20 @@ export const RAID_BELL_BEATS: Record<string, BellBeatTable> = Object.fromEntries
   der('statue', 'deep', [82, 85]),
 ].map(t => [t.key, t]));
 
+/**
+ * 11-26 钟声与配乐相位偏移（秒，可选；?off=bellphase 不用）。配乐曲目（mp3）没有 BPM / 节拍元数据，钟以配乐播放起点（程序化音乐 = 小节起点）为相位零点，
+ * 这里填「零点之后多少秒是钟的小节第 0 拍」（曲目有前奏 / 弱起时用）。键同上两张表（BossDef.name / RaidBossDef.id）。
+ * 目前一条都没填：曲目的拍点位置没有元数据，要实机听了再填，不猜。
+ */
+export const BELL_MUSIC_OFFSET: Record<string, number> = {};
+const withOffset = (t: BellBeatTable, key: string): BellBeatTable => (BELL_MUSIC_OFFSET[key] !== undefined ? { ...t, offset: BELL_MUSIC_OFFSET[key] } : t);
 /** BossBrain 用：按名字查表，查不到按 BossDef 推导（新首领 / 内容包首领也自动上节拍） */
 export function bellTableForBoss(def: BossDef): BellBeatTable {
   const t = BELL_BEATS[def.name];
-  return t ? { ...t, name: def.name } : deriveBeatTable(def.name, def.name, def.globalCooldown, def.phases);
+  return withOffset(t ? { ...t, name: def.name } : deriveBeatTable(def.name, def.name, def.globalCooldown, def.phases), def.name);
 }
 /** 脚本首领用：按 id 查表，查不到按近战间隔推导 */
 export function bellTableForRaid(id: string, name: string, interval: number, phases = 2): BellBeatTable {
   const t = RAID_BELL_BEATS[id];
-  return t ? { ...t, name } : deriveBeatTable(id, name, interval * 2, Array.from({ length: Math.max(1, phases) }, () => ({})));
+  return withOffset(t ? { ...t, name } : deriveBeatTable(id, name, interval * 2, Array.from({ length: Math.max(1, phases) }, () => ({}))), id);
 }

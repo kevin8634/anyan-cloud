@@ -10,7 +10,7 @@
 import { CombatUnit, Pos } from './Combat';
 import { EnemyBrain, EnemyConfig, AIIntent } from './EnemyBrain';
 import { EffectDef, Element } from './types';
-import { BELL, BELL_RULES, BeatClock, BellSource, alignLead, bellDisengage, bellEngage, maxWaitFor, newQuantStat } from './BellBeat';   // 11-25 钟鸣节拍战（?off=bellbeat 全关；?off=bellquant 只关出招对齐）
+import { BELL, BELL_RULES, BeatClock, BellSource, alignLead, bellDisengage, bellEngage, bellPhaseEngage, maxWaitFor, newQuantStat } from './BellBeat';   // 11-25 钟鸣节拍战（?off=bellbeat 全关；?off=bellquant 只关出招对齐）
 import { bellTableForBoss } from '../data/bell_beats';
 
 export type BossAbility =
@@ -160,7 +160,7 @@ export class BossBrain {
     if (intent.state === 'leash' && this.inCombat) this.reset();
     if (fighting && !this.inCombat) {
       this.inCombat = true;
-      if (this.beat) { this.beat.reset(); this.bellSrc = bellEngage({ key: this.def.name, clock: this.beat, unit: this.self, quant: this.quant }); }
+      if (this.beat) { this.beat.reset(); bellPhaseEngage(this.beat, this.def.name); /* 11-26 钟声与配乐相位对齐（?off=bellphase） */ this.bellSrc = bellEngage({ key: this.def.name, clock: this.beat, unit: this.self, quant: this.quant }); }
       this.events.onEngage?.();
     }
 
