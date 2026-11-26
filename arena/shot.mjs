@@ -54,6 +54,22 @@ console.log(JSON.stringify(info, null, 1));
 // 格式不认识的 JSON：不崩、提示缺什么
 const bad = await page.evaluate(() => { window.__arena.loadFeel('{"foo":1,"list":[{"hitstop":0.1}]}', 'bad.json'); const a = document.getElementById('feel-report').innerText; window.__arena.loadFeel('not json', 'broken.json'); return a + '\n---\n' + document.getElementById('feel-report').innerText; });
 console.log('坏 JSON 提示：\n' + bad);
+// 11-26 右键重击冷却 HUD：按下右键后立刻不是「就绪」，冷却走完才回到「就绪」；翻滚中按右键出不了手，HUD 也不写「就绪」
+const hcd = await page.evaluate(() => new Promise(done => { const A = window.__arena; A.start(); const out = [];
+  const p = A.player, bo = A.boss; p.pos.x = bo.pos.x; p.pos.z = bo.pos.z + 2;
+  A.attack(true); out.push(['按下后', A.heavyCd.toFixed(2), A.cdText()]);
+  let k = 0;
+  const poll = () => {   // 冷却按游戏时间走（无头浏览器帧率低，按帧轮询而不是按秒等）
+    if (k++ === 3) out.push(['冷却中', A.heavyCd.toFixed(2), A.cdText()]);
+    if (A.heavyCd > 0 && k < 400) return setTimeout(poll, 100);
+    setTimeout(() => { out.push(['冷却后', A.heavyCd.toFixed(2), A.cdText()]); A.roll(); out.push(['翻滚中', A.heavyCd.toFixed(2), A.cdText()]);
+      const bad = out.filter(([key, , txt]) => (key !== '冷却后') === txt.includes('重击 就绪'));
+      done({ out, ok: !bad.length }); }, 150);
+  };
+  poll(); }));
+console.log('重击冷却 HUD：', JSON.stringify(hcd));
+// 11-26 近战对拍 / 判定拍覆盖率一行
+console.log('判定拍覆盖：', await page.evaluate(() => [...document.querySelectorAll('#stats div, #stats tr, #stats p')].map(e => e.innerText).find(t => t.includes('判定拍覆盖')) ?? document.getElementById('stats').innerText.split('\n').find(t => t.includes('判定拍覆盖'))));
 // 44 条首领逐个切换，各跑 0.3 秒，确认不报错
 const all = await page.evaluate(() => new Promise(done => { const A = window.__arena, ks = A.BOSSES.slice(); const go = () => { const k = ks.shift(); if (!k) return done('ok'); A.P.bossKey = k; A.start(); A.attack(false); setTimeout(go, 300); }; go(); }));
 console.log('44 首领切换：', all);

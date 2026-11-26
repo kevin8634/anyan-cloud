@@ -412,6 +412,7 @@ function moveDir(): Pos | null {
 function doRoll() {
   if (!player?.alive) return;
   if (dodge.start(player, gameT, moveDir(), facing)) {
+    cdHud();
     engage();
     thud(0.08);
     const r = fight?.judge('dodge'); noteJudge(r);
@@ -439,11 +440,28 @@ function inHitbox(f: ResolvedFeel, target: Pos, targetR: number): boolean {
     default: { const along = dx * facing.x + dz * facing.z, side = Math.abs(-dx * facing.z + dz * facing.x); const L = Math.max(2.5, hb.length ?? 2.5), W = hb.width ?? (hb.radius ? hb.radius * 2 : 1.2); return along > -targetR && along <= L + targetR && side <= W / 2 + targetR; }
   }
 }
+/**
+ * 11-26 修：右键重击冷却时底部 HUD 仍显示「就绪」。原来 HUD 只在每帧末尾按 heavyCd 刷新，而出手 / 被挡的判断在 doAttack 里另写一份：
+ * 按键发生在两帧之间时（低帧率 / 无头浏览器约 40ms 一帧）出手后的那一帧 HUD 还是「就绪」；翻滚中 / 已击杀按右键其实出不了手，HUD 也写「就绪」。
+ * 现在出手条件只有这一处，HUD 读同一个函数，并且每次按键后立刻刷新。
+ */
+function attackBlock(heavyBtn: boolean): string | null {
+  if (!player?.alive) return '—';
+  if (killedAt !== null) return '已击杀';
+  const cd = heavyBtn ? heavyCd : basicCd;
+  if (cd > 0) return `${cd.toFixed(1)}s`;
+  if (dodge.rolling) return '翻滚中';
+  return null;
+}
+function cdHud() {
+  const dl = dodge.cooldownLeft(gameT);
+  $('cd').textContent = `翻滚 ${dl > 0 ? dl.toFixed(1) + 's' : dodge.rolling ? '翻滚中' : '就绪'} · 重击 ${attackBlock(true) ?? '就绪'}`;
+}
 function doAttack(heavyBtn: boolean) {
-  if (!player?.alive || dodge.rolling || killedAt !== null) return;
+  if (attackBlock(heavyBtn) !== null) return;
   const sk = heavyBtn ? SK_R : SK_L;
-  if (heavyBtn ? heavyCd > 0 : basicCd > 0) return;
   if (heavyBtn) heavyCd = P.heavyCd; else basicCd = Math.max(0.35, sk.stats.cooldown);
+  if (heavyBtn) cdHud();   // 按下就刷新，不等下一帧
   const f = feelOf(sk, heavyBtn);
   hitboxFlash(f, player.pos, facing);
   engage();
@@ -577,7 +595,7 @@ let panelAcc = 0;
 function panelFrame(raw: number) {
   if (toastT > 0) { toastT -= raw; if (toastT <= 0) $('toast').style.opacity = '0'; }
   if (cast) { cast.t += raw; $('castbar').style.display = 'block'; $('cast-name').textContent = cast.name; $('cast-fill').style.width = `${Math.min(100, cast.t / cast.dur * 100)}%`; } else $('castbar').style.display = 'none';
-  $('cd').textContent = `翻滚 ${dodge.cooldownLeft(gameT) > 0 ? dodge.cooldownLeft(gameT).toFixed(1) + 's' : '就绪'} · 重击 ${heavyCd > 0 ? heavyCd.toFixed(1) + 's' : '就绪'}`;
+  cdHud();
   if ((panelAcc += raw) < 0.1) return; panelAcc = 0;
   const s = fight?.stats;
   const pct = (a: number, b: number) => b ? `${(a / b * 100).toFixed(1)}%` : '—';
@@ -649,5 +667,5 @@ $('feel-sample').addEventListener('click', () => loadFeelText(JSON.stringify({ f
 resize();
 startFight();
 try { const t = localStorage.getItem('arena_skillfeel'); if (t) loadFeelText(t, `${localStorage.getItem('arena_skillfeel_name') ?? '上次'}（自动恢复）`); else feelView(); } catch { feelView(); }
-(window as unknown as { __arena: unknown }).__arena = { P, BELL, BELL_RULES, get fight() { return fight; }, get boss() { return boss; }, get player() { return player; }, get clock() { return clock; }, start: startFight, loadFeel: (j: unknown, n = 'console') => loadFeelText(typeof j === 'string' ? j : JSON.stringify(j), n), roll: doRoll, attack: doAttack, burst: doBurst, BOSSES: BOSSES.map(b => b.key), feel, BELL_CAM, get burstCam() { return burstCam; }, set pause(v: boolean) { paused = v; }, get pause() { return paused; } };
+(window as unknown as { __arena: unknown }).__arena = { P, BELL, BELL_RULES, get fight() { return fight; }, get boss() { return boss; }, get player() { return player; }, get clock() { return clock; }, start: startFight, loadFeel: (j: unknown, n = 'console') => loadFeelText(typeof j === 'string' ? j : JSON.stringify(j), n), roll: doRoll, attack: doAttack, burst: doBurst, BOSSES: BOSSES.map(b => b.key), feel, BELL_CAM, get burstCam() { return burstCam; }, get heavyCd() { return heavyCd; }, cdText: () => $('cd').textContent, set pause(v: boolean) { paused = v; }, get pause() { return paused; } };
 requestAnimationFrame(frame);
