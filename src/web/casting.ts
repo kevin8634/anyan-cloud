@@ -1,4 +1,5 @@
 import { prewarmNote, perfMark } from './prewarm';   // v1.2.73b
+import { cwCast } from './cwlink';   // Castwright 联调（默认构建 = 空替身）
 import { SKILL4_LEVEL } from '../data/skills_v078';
 import { setfxHits, setfxCast } from './setfx';
 import { lgfxHits, lgfxCast } from './lgfx';
@@ -129,6 +130,7 @@ export function tryCast(slot: SlotId) {
 export let basicCombo = 0;
 
 export function executeSkill(s: ResolvedSkill) {
+  cwCast(s);   // Castwright：时间轴特效叠加 + 打击感分段（开关关 / 技能没有时间轴时什么都不做）
   // 11-08：持续性技能（地面区域 / 引导）音效持续到效果结束
   const hold = Math.max(0, ...s.effects.map(e => (e.type === 'groundZone' ? (e as { duration?: number }).duration ?? 0 : 0)), s.tags.includes('channel') ? (s.stats as Partial<Record<string, number>>).duration ?? 0 : 0, s.baseId === 'bladestorm' ? CHANNEL.dur : 0);   // 11-08 剑刃风暴引导 6 秒
   const smp = CX.audio.skillSample(s.baseId, hold, s.element, s.tags.find(t => t === 'wolf' || t === 'bear' || t === 'eagle'));   // 11-13 I07 按契取样本   // 1107：技能音效样本（有就播，合成施法音随后静音）

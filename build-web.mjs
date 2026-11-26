@@ -2,6 +2,7 @@
 //   node build-web.mjs              → web/index.html          本体（src/dlc/ 下的代码物理上不进产物）
 //   node build-web.mjs --dlc=dlc1   → web/index_dlc1.html     本体 + 内容包（可写多个：--dlc=dlc1,dlc2 → index_dlc1_dlc2.html）
 //   node build-web.mjs --assets=aholo [--dlc=dlc1] → web/index_比赛版.html / web/index_dlc1_比赛版.html
+//   node build-web.mjs --cw         → web/index_cw.html       Castwright 联调版（+ 网址 ?cw=1 才连本机 cw serve；见 docs/Castwright接入说明.md）
 //     v1.2.21 资产双包：比赛版叠加 assets_aholo/（Aholo 黑客松资产，只用于参赛）；默认 base = 原有资产包，产物与之前逐字节一致
 //     比赛版构建结束后自动把 src/web/assets.gen.ts 还原成 base，避免后续 tsc / playtest 误用比赛资产
 //     fix1106 比赛版默认 --ktx2：写实模型 / DLC1 怪物贴图换成 KTX2（Basis）GPU 压缩版（tools/ktx2/convert.mjs 缓存），--no-ktx2 回到原 webp 版
@@ -51,6 +52,16 @@ if (raidLazy) {
   for (const [k, v] of Object.entries(globalThis.__assetRaid ?? {})) { const parts = Math.ceil(v.length / CH);
     for (let i = 0; i < parts; i++) { const f = `r${++n}.js`; writeFileSync(`${rdir}/${f}`, `(window.__drRaidQ=window.__drRaidQ||[]).push(${JSON.stringify([k, i, parts, v.slice(i * CH, (i + 1) * CH)])});`); raidChunks.push(f); } }
 }
+// Castwright 联调（wip/castwright）：--cw 打进 src/web/cwlink.ts + vendor/castwright/，运行时还要网址带 ?cw=1 才连本机 cw serve；
+// 不加 --cw 时 cwlink 换成空替身 cwlink_off.ts，产物里没有任何 Castwright 代码（与改前等长，只差压缩器变量名）
+const cw = process.argv.includes('--cw');
+const cwSwap = {
+  name: 'cw-swap',
+  setup(b) {
+    b.onResolve({ filter: /^\.\/cwlink$/ }, a => ({ path: resolve(a.resolveDir, cw ? 'cwlink.ts' : 'cwlink_off.ts') }));
+    b.onResolve({ filter: /^@castwright\/vfx-three$/ }, () => ({ path: resolve('src/web/vendor/castwright/vfx-three.js') }));
+  },
+};
 const dlcDir = resolve('src/dlc');
 /** 本体构建：任何模块 import 到 src/dlc/ 直接报错（保证本体产物物理上不含 DLC 代码） */
 const guard = {
@@ -64,7 +75,7 @@ const guard = {
   },
 };
 const common = { bundle: true, minify: true, format: 'iife', target: 'es2019', write: false, tsconfig: 'src/web/tsconfig.json', legalComments: 'none',
-  define: { __DARKROCK_LAZY__: JSON.stringify(lazyChunks), __DARKROCK_RAID__: JSON.stringify({ files: raidChunks, ids: raidIds }), __DARKROCK_DLC__: JSON.stringify(dlcs), __DARKROCK_SHOWCASE__: JSON.stringify(showcase) }, plugins: [guard] };
+  define: { __DARKROCK_LAZY__: JSON.stringify(lazyChunks), __DARKROCK_RAID__: JSON.stringify({ files: raidChunks, ids: raidIds }), __DARKROCK_DLC__: JSON.stringify(dlcs), __DARKROCK_SHOWCASE__: JSON.stringify(showcase) }, plugins: [guard, cwSwap] };
 const r = dlcs.length
   // DLC 构建：先 import 各包的 boot（注册），再 import 主模块（ES 模块按 import 顺序求值）
   ? await build({ ...common, stdin: { contents: [...dlcs.map(id => `import './src/dlc/${id}/boot.ts';`), `import './src/web/main.ts';`].join('\n'), resolveDir: resolve('.'), sourcefile: 'dlc-entry.ts', loader: 'ts' } })
@@ -77,7 +88,8 @@ if (desktop) { let n = 0, b = 0; for (const [rel, buf] of Object.entries(globalT
   if (existsSync('assets_forgelib')) { mkdirSync('web/desktop/assets/forgelib', { recursive: true }); let m = 0; for (const f of readdirSync('assets_forgelib').filter(f => f.endsWith('.glb'))) { copyFileSync(`assets_forgelib/${f}`, `web/desktop/assets/forgelib/${f}`); m++; } console.log(`离线武器库：${m} 件 → web/desktop/assets/forgelib/`); }
 }
 const suffix = showcase ? '_展示版' : pack === 'aholo' ? '_比赛版' : '';
-const out = desktop ? 'web/desktop/index.html' : split ? 'web/online/index.html' : dlcs.length ? `web/index_${dlcs.join('_')}${suffix}.html` : `web/index${suffix}.html`;
+const cwSuf = cw ? '_cw' : '';
+const out = desktop ? 'web/desktop/index.html' : split ? 'web/online/index.html' : dlcs.length ? `web/index_${dlcs.join('_')}${suffix}${cwSuf}.html` : `web/index${suffix}${cwSuf}.html`;
 writeFileSync(out, html);
 // v1.2.48 比赛版背景曲目：复制到页面旁的 web/music/（页面按需加载；离线单文件没带 music/ 目录时自动回退程序化音乐）
 let musicN = 0;
