@@ -54,6 +54,7 @@
     "linkage": "tsc && node dist/simLinkage.js",
     "bellbeat": "tsc && node dist/simBellBeat.js",
     "bellbeat:parity": "tsc && node dist/simBellParity.js",
+    "cwfeel": "tsc && node dist/simCwFeel.js",
     "arena": "node arena/build.mjs",
     "arena:check": "tsc -p arena/tsconfig.json",
     "arena:shot": "node arena/build.mjs && node arena/shot.mjs"

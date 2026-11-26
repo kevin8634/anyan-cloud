@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "name": "anyan_selftest",
+  "engines": [
+    "web"
+  ],
+  "locales": [
+    "zh",
+    "en"
+  ],
+  "defaultLocale": "zh",
+  "vfx": {
+    "providers": [
+      "effekseer",
+      "quarks",
+      "native.unity"
+    ],
+    "preferred": {
+      "web": "effekseer",
+      "unity": "effekseer"
+    },
+    "freeOnly": true
+  },
+  "beat": {
+    "previewBpm": 120,
+    "beatsPerBar": 4,
+    "subdivision": 2
+  }
+}

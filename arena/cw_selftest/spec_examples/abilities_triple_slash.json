@@ -1,0 +1,77 @@
+{
+  "schemaVersion": 1,
+  "id": "triple_slash",
+  "name": "ability.triple_slash.name",
+  "status": "draft",
+  "slot": "warrior",
+  "element": "physical",
+  "tags": [
+    "melee",
+    "combo"
+  ],
+  "recipe": "melee_arc",
+  "stats": {
+    "damage": {
+      "value": 65,
+      "unit": "pctAtk"
+    },
+    "cooldown": 8,
+    "cost": 20
+  },
+  "graph": {
+    "nodes": [
+      {
+        "id": "t",
+        "kind": "target",
+        "params": {
+          "mode": "enemy"
+        }
+      },
+      {
+        "id": "c",
+        "kind": "cast_rule",
+        "params": {}
+      },
+      {
+        "id": "d",
+        "kind": "delivery",
+        "params": {
+          "type": "melee"
+        }
+      },
+      {
+        "id": "h",
+        "kind": "hit_response",
+        "params": {
+          "on": "first_enemy"
+        }
+      },
+      {
+        "id": "e",
+        "kind": "effect",
+        "params": {
+          "ref": "effect.triple_slash"
+        }
+      }
+    ],
+    "edges": [
+      [
+        "t",
+        "c"
+      ],
+      [
+        "c",
+        "d"
+      ],
+      [
+        "d",
+        "h"
+      ],
+      [
+        "h",
+        "e"
+      ]
+    ]
+  },
+  "timeline": "timeline.triple_slash"
+}

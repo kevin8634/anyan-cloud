@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "locale": "zh",
+  "entries": {
+    "ability.whirlwind.name": "旋风斩",
+    "ability.triple_slash.name": "三连斩"
+  }
+}

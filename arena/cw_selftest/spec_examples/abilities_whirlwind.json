@@ -1,0 +1,84 @@
+{
+  "schemaVersion": 1,
+  "id": "whirlwind",
+  "name": "ability.whirlwind.name",
+  "status": "confirmed",
+  "slot": "warrior",
+  "element": "physical",
+  "tags": [
+    "melee",
+    "aoe"
+  ],
+  "recipe": "nova",
+  "stats": {
+    "damage": {
+      "value": 36,
+      "unit": "abs"
+    },
+    "radius": 3.5,
+    "cooldown": 8,
+    "cost": 20,
+    "duration": 3
+  },
+  "graph": {
+    "nodes": [
+      {
+        "id": "t",
+        "kind": "target",
+        "params": {
+          "mode": "self"
+        }
+      },
+      {
+        "id": "c",
+        "kind": "cast_rule",
+        "params": {}
+      },
+      {
+        "id": "d",
+        "kind": "delivery",
+        "params": {
+          "type": "area"
+        }
+      },
+      {
+        "id": "h",
+        "kind": "hit_response",
+        "params": {
+          "on": "all_in_area"
+        }
+      },
+      {
+        "id": "e",
+        "kind": "effect",
+        "params": {
+          "ref": "effect.whirlwind"
+        }
+      }
+    ],
+    "edges": [
+      [
+        "t",
+        "c"
+      ],
+      [
+        "c",
+        "d"
+      ],
+      [
+        "d",
+        "h"
+      ],
+      [
+        "h",
+        "e"
+      ]
+    ]
+  },
+  "timeline": "timeline.whirlwind",
+  "cues": {
+    "launch": "cue.whirlwind.launch",
+    "sustain": "cue.whirlwind.sustain",
+    "hit": "cue.whirlwind.hit"
+  }
+}

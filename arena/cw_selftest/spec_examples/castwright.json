@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "name": "showcase",
+  "engines": [
+    "web",
+    "unity"
+  ],
+  "locales": [
+    "zh",
+    "en"
+  ],
+  "defaultLocale": "zh",
+  "vfx": {
+    "providers": [
+      "effekseer",
+      "quarks",
+      "native.unity"
+    ],
+    "preferred": {
+      "web": "effekseer",
+      "unity": "effekseer"
+    },
+    "freeOnly": true
+  }
+}

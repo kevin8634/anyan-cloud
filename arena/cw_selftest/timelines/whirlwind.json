@@ -1,0 +1,130 @@
+{
+  "schemaVersion": 1,
+  "id": "whirlwind",
+  "length": 1.2,
+  "tracks": [
+    {
+      "kind": "anim",
+      "clips": [
+        {
+          "start": 0,
+          "dur": 0.6,
+          "ref": "anim.spin"
+        }
+      ]
+    },
+    {
+      "kind": "hit",
+      "clips": [
+        {
+          "start": 0.2,
+          "dur": 0.05,
+          "module": "hitFeel",
+          "ref": "hit.spin",
+          "params": {
+            "trigger": "always",
+            "target": -1,
+            "hitStop": {
+              "attacker": 0.06,
+              "victim": 0.06,
+              "speed": 0.05,
+              "curve": "hold"
+            },
+            "shake": {
+              "preset": "light",
+              "amp": 0.15,
+              "dur": 0.3,
+              "dir": "random"
+            },
+            "flash": {
+              "strength": 0.5,
+              "dur": 0.08
+            },
+            "knockback": {
+              "distance": 0.6,
+              "dur": 0.2,
+              "curve": "easeOut"
+            },
+            "reaction": "flinch",
+            "sound": "sfx.whirl_hit"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "vfx",
+      "clips": [
+        {
+          "start": 0.0,
+          "dur": 0.55,
+          "ref": "vfx.whirl_slash",
+          "module": "slashTrail",
+          "params": {
+            "preset": "realistic",
+            "shape": "horizontal",
+            "target": 0,
+            "hit": 0.2,
+            "sweep": 360,
+            "reach": 1.8,
+            "width": 0.9,
+            "trail": 0.85,
+            "particles": 250,
+            "seed": 411,
+            "layers": 1,
+            "tint": "#86a8ff",
+            "bladeGlow": 0.1
+          }
+        },
+        {
+          "start": 0.22,
+          "dur": 0.55,
+          "ref": "vfx.whirl_slash2",
+          "module": "slashTrail",
+          "params": {
+            "preset": "realistic",
+            "shape": "horizontal",
+            "target": 1,
+            "hit": 0.2,
+            "sweep": 360,
+            "reach": 2.4,
+            "width": 0.7,
+            "trail": 0.8,
+            "particles": 250,
+            "seed": 433,
+            "recover": true,
+            "layers": 1,
+            "tint": "#86a8ff",
+            "bladeGlow": 0.1
+          }
+        },
+        {
+          "start": 0.3,
+          "dur": 0.7,
+          "ref": "vfx.whirl_wave",
+          "module": "shockwave",
+          "params": {
+            "seed": 451
+          }
+        },
+        {
+          "start": 0.2,
+          "dur": 1.0,
+          "ref": "vfx.whirl_embers",
+          "module": "embers",
+          "params": {
+            "seed": 467
+          }
+        }
+      ]
+    },
+    {
+      "kind": "event",
+      "clips": [
+        {
+          "start": 1.1,
+          "ref": "event.end"
+        }
+      ]
+    }
+  ]
+}
