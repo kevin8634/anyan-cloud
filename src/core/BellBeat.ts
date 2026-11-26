@@ -22,16 +22,18 @@
 //   bellmelee  只关「首领近战普攻对拍」（11-26：首领近战下一击的时机吸到 ±15% 内的拍点并登记为判定拍；只对首领，小怪不变）
 //   bellspecial 只关「特殊计时招式对拍」（11-26：脚本首领只靠冷却到期直接生效的机制——召唤 / 钻地 / 囚笼 / 投掷等——生效那一刻对上拍并登记判定拍；
 //              萨穆尔冲锋起步与冲锋路径红圈同一拍；妮丝烈焰牵引读条吸拍；熔岩之潮等推进红圈按整拍排开；core/BellScript.ts）
+//   bellcue2raid 只关「脚本首领提前定拍」（11-26：raid.ts 首领冷却到期选中机制时就定好 ≥ 2 拍后的落地拍并登记判定拍，到点再出（等待 ≤ 冷却 15%），
+//              等不起退回原吸拍；金环能完整提前 2 拍收缩；core/BellScript.ts）
 //   bellcueonly 只关「只判定出招拍」（11-25 第三轮：只有首领出招对齐的拍点——红圈落地 / 读条完成 / 立即生效的机制——算判定拍，空拍不判定）→ 每一拍都判定
 import type { CombatUnit, Pos } from './Combat';
 
 // ---------------------------------------------------------------- 开关
-export interface BellFlags { on: boolean; quant: boolean; judge: boolean; burst: boolean; feel: boolean; hud: boolean; ring: boolean; sfx: boolean; fx: boolean; skillfeel: boolean; heavy: boolean; wide: boolean; cueonly: boolean; cue2: boolean; slow: boolean; cam: boolean; melee: boolean; special: boolean }
+export interface BellFlags { on: boolean; quant: boolean; judge: boolean; burst: boolean; feel: boolean; hud: boolean; ring: boolean; sfx: boolean; fx: boolean; skillfeel: boolean; heavy: boolean; wide: boolean; cueonly: boolean; cue2: boolean; slow: boolean; cam: boolean; melee: boolean; special: boolean; cue2raid: boolean }
 export const BELL_SUBFLAGS: Record<Exclude<keyof BellFlags, 'on' | 'judge'>, string> = {
-  quant: 'bellquant', burst: 'bellburst', feel: 'bellfeel', hud: 'bellhud', ring: 'bellring', sfx: 'bellsfx', fx: 'bellfx', skillfeel: 'skillfeel', heavy: 'bellheavy', wide: 'bellwide', cueonly: 'bellcueonly', cue2: 'bellcue2', slow: 'bellslow', cam: 'bellcam', melee: 'bellmelee', special: 'bellspecial',
+  quant: 'bellquant', burst: 'bellburst', feel: 'bellfeel', hud: 'bellhud', ring: 'bellring', sfx: 'bellsfx', fx: 'bellfx', skillfeel: 'skillfeel', heavy: 'bellheavy', wide: 'bellwide', cueonly: 'bellcueonly', cue2: 'bellcue2', slow: 'bellslow', cam: 'bellcam', melee: 'bellmelee', special: 'bellspecial', cue2raid: 'bellcue2raid',
 };
 /** 全局开关（默认全开；命令行模拟 / 表现层按需改） */
-export const BELL: BellFlags = { on: true, quant: true, judge: true, burst: true, feel: true, hud: true, ring: true, sfx: true, fx: true, skillfeel: true, heavy: true, wide: true, cueonly: true, cue2: true, slow: true, cam: true, melee: true, special: true };
+export const BELL: BellFlags = { on: true, quant: true, judge: true, burst: true, feel: true, hud: true, ring: true, sfx: true, fx: true, skillfeel: true, heavy: true, wide: true, cueonly: true, cue2: true, slow: true, cam: true, melee: true, special: true, cue2raid: true };
 /** 按 ?off= 列表设开关：含 bellbeat → 全关；其余按子开关名逐项关 */
 export function bellFlagsFromOff(off: string | string[]) {
   const list = (Array.isArray(off) ? off : off.split(',')).map(s => s.trim().toLowerCase()).filter(Boolean);

@@ -875,7 +875,7 @@ class Gorak extends RaidBoss {
     if (hp < 0.5) this.setPhase(1);
     const want = hp < 0.1 ? 3 : hp < 0.4 ? 2 : hp < 0.7 ? 1 : 0;
     while (this.waves < want) { this.waves++; this.spawnSlags(); }
-    if (this.ready('fissure', this.phase ? 7 : 9, 4) && P().alive) {
+    if (this.ready('fissure', this.phase ? 7 : 9, 4, 1.1) && P().alive) {
       const b = this.unit.getPos(), p = P().getPos(), dl = d2(b, p) || 1, dx = (p.x - b.x) / dl, dz = (p.z - b.z) / dl;
       const ts = this.bs.seq([0, 1, 2].map(i => 1.1 + i * 0.4));   // 11-26 推进红圈按整拍排开（?off=bellspecial = 原值，各自吸拍）
       [3.2, 6.6, 10].forEach((r, i) => tele({ x: b.x + dx * r, z: b.z + dz * r }, 2.7, ts[i], 0.3, '三连地裂'));
@@ -930,7 +930,7 @@ class Twins extends RaidBoss {
     // 伊格：移动时留下火焰轨迹
     if (this.ig.alive && (this.trail -= dt) <= 0) { this.trail = 1.1; const it = this.ig.intent; if (it?.moveDir) lavaAt(this.ig.getPos(), 1.5, 6, 0.06); }
     // 妮丝：烈焰牵引（读条 1.6 秒，读完把你拉到身边 + 脚下红圈）
-    if (this.nis.alive && !this.cast && this.ready('pull', 15, 8)) {
+    if (this.nis.alive && !this.cast && this.ready('pull', 15, 8, BELL.special ? 1.6 : undefined)) {
       const n = this.nis;
       const dur = BELL.special ? this.bellSnap(1.6, true) : 1.6;   // 11-26 妮丝读条不走 startCast：读完吸到拍点并登记判定拍（?off=bellspecial = 原 1.6 秒）
       this.cast = { name: '烈焰牵引', t: 0, dur, bellCue: BELL.special ? this.bellLastCue : null, onDone: () => {
@@ -952,10 +952,10 @@ class Samur extends RaidBoss {
   script(dt: number) {
     if (this.hpPct() < 0.5) this.setPhase(1);
     const u = this.unit, c = this.center;
-    if (this.ready('rocks', this.phase ? 5 : 6.5, 3)) {
+    if (this.ready('rocks', this.phase ? 5 : 6.5, 3, 1.8)) {
       for (let i = 0; i < 3; i++) { let p: Pos; let n = 0; do { const a = Math.random() * Math.PI * 2, r = Math.random() * (this.arenaR - 2); p = { x: c.x + Math.cos(a) * r, z: c.z + Math.sin(a) * r }; } while (d2(p, u.getPos()) < 3.5 && n++ < 10); tele(p, 2.5, 1.8, 0.25, '落石'); }
     }
-    if (!this.charge && this.stun <= 0 && P().alive && this.ready('charge', 13, 7)) {
+    if (!this.charge && this.stun <= 0 && P().alive && this.ready('charge', 13, 7, 1.4)) {
       const b = u.getPos(), p = P().getPos(), dl = d2(b, p) || 1, dir = { x: (p.x - b.x) / dl, z: (p.z - b.z) / dl };
       // 11-26 冲锋起步对拍（?off=bellspecial = 原 1.4 秒，起步不在拍上）：刨地时长吸到拍点，冲锋路径红圈同一拍落下（登记为判定拍）
       const wind = BELL.special ? this.bellSnap(1.4, true) : 1.4;
@@ -993,7 +993,7 @@ class Priest extends RaidBoss {
   offerings: Enemy[] = [];
   script() {
     if (this.hpPct() < 0.6) this.setPhase(1);
-    if (!this.cast && this.ready('erupt', 8, 4) && P().alive) {
+    if (!this.cast && this.ready('erupt', 8, 4, 1.6) && P().alive) {
       const c = this.center, a = Math.random() * Math.PI * 2, r = 4 + Math.random() * 8;
       tele(P().getPos(), 3, 1.6, 0.3, '火焰喷发'); tele({ x: c.x + Math.cos(a) * r, z: c.z + Math.sin(a) * r }, 3, 1.6, 0.3, '火焰喷发');
     }
@@ -1002,7 +1002,7 @@ class Priest extends RaidBoss {
       for (let i = 0; i < 2; i++) { const a = Math.random() * Math.PI * 2; this.offerings.push(spawnMob('mt_offering', { x: c.x + Math.cos(a) * 9 * S, z: c.z + Math.sin(a) * 9 * S }, true)); }
       this.cds.sac = Math.max(this.cds.sac ?? 0, 5); mechTip('offering', MECH_TIPS.offering);
     }
-    if (!this.cast && this.ready('sac', 30, 14)) {
+    if (!this.cast && this.ready('sac', 30, 14, 6)) {
       const living = this.offerings.filter(o => o.alive).length;
       const sh = Math.round(this.unit.maxHp * 0.012 * (1 + 0.25 * living));
       this.say(this.def.lines.big!, 3);
@@ -1027,8 +1027,8 @@ class Valkaz extends RaidBoss {
     const hp = this.hpPct(), c = this.center, R = this.arenaR, u = this.unit;
     if (hp < 0.7) this.setPhase(1);
     if (hp < 0.3) this.setPhase(2);
-    if (this.ready('meteor', this.phase === 2 ? 9 : 7, 5) && P().alive) tele(P().getPos(), 3, 1.5, 0.3, '熔核坠落');
-    if (this.phase === 0 && this.ready('wave', 11, 6)) {
+    if (this.ready('meteor', this.phase === 2 ? 9 : 7, 5, 1.5) && P().alive) tele(P().getPos(), 3, 1.5, 0.3, '熔核坠落');
+    if (this.phase === 0 && this.ready('wave', 11, 6, 1.8)) {
       // 一排排熔岩波：横排 2 米半径的圈，缺口在首领附近（近战跟着首领走）
       const ang = Math.floor(Math.random() * 4) * Math.PI / 2, dir = { x: Math.cos(ang), z: Math.sin(ang) }, side = { x: -dir.z, z: dir.x };
       const ub = (u.pos.x - c.x) * side.x + (u.pos.z - c.z) * side.z;
@@ -1044,13 +1044,13 @@ class Valkaz extends RaidBoss {
       }
       mechTip('valkaz_wave', '熔岩之潮：一排排推过来，找缺口（在首领附近）穿过去，或者翻滚穿过');
     }
-    if (this.phase >= 1 && this.collapsed < 10 && this.ready('collapse', 7, 2)) {
+    if (this.phase >= 1 && this.collapsed < 10 && this.ready('collapse', 7, 2, 2.2)) {
       const a = this.collapsed * Math.PI * 2 / 10 + 0.31, pos = { x: c.x + Math.cos(a) * (R - 3.2), z: c.z + Math.sin(a) * (R - 3.2) };
       this.collapsed++;
       tele(pos, 3.4, 2.2, 0.35, '地板塌陷', { onEnd: () => lavaAt(pos, 3.4, 9999, 0.12) });
       if (this.collapsed === 1) mechTip('valkaz_collapse', '崩塌王庭：外圈地板一块块塌成熔岩，往中间站');
     }
-    if (this.phase === 2 && !raidSafeSpot && this.ready('throne', 20, 1)) {
+    if (this.phase === 2 && !raidSafeSpot && this.ready('throne', 20, 1, 4.5)) {
       let p: Pos; let n = 0;
       do { const a = Math.random() * Math.PI * 2, r = 4 + Math.random() * 5.5; p = { x: c.x + Math.cos(a) * r, z: c.z + Math.sin(a) * r }; } while (lavas.some(l => d2(l.pos, p) < l.r + 2.4) && n++ < 20);
       raidSafeSpot = p; run!.rune.position.set(p.x, 0, p.z); run!.rune.visible = true;
@@ -1103,7 +1103,7 @@ class Keeper extends RaidBoss {
   script(dt: number) {
     if (this.hpPct() < 0.5) this.setPhase(1);
     const c = this.center;
-    if (this.ready('dirt', 9, 4)) { for (let i = 0; i < 2; i++) { const a = Math.random() * Math.PI * 2, r = Math.random() * 10; tele(i ? { x: c.x + Math.cos(a) * r, z: c.z + Math.sin(a) * r } : P().getPos(), 3, 1.6, 0.28, '墓土翻涌'); } }
+    if (this.ready('dirt', 9, 4, 1.6)) { for (let i = 0; i < 2; i++) { const a = Math.random() * Math.PI * 2, r = Math.random() * 10; tele(i ? { x: c.x + Math.cos(a) * r, z: c.z + Math.sin(a) * r } : P().getPos(), 3, 1.6, 0.28, '墓土翻涌'); } }
     if (!this.chain && this.ready('chain', this.phase ? 15 : 18, 7, 0) && P().alive) {
       const st = run!.stones[Math.floor(Math.random() * run!.stones.length)].position, stone = { x: st.x, z: st.z };
       this.chain = { stone, t: 0, line: chainLine(), tick: 1 };
@@ -1138,7 +1138,7 @@ class Vesra extends RaidBoss {
   clones: Enemy[] = []; splits = 0; splitHp = 0; splitT = 0; shadow: THREE.Object3D | null = null;
   script(dt: number) {
     const hp = this.hpPct(), u = this.unit;
-    if (this.ready('blizzard', 7, 4) && P().alive) tele(P().getPos(), 3, 1.5, 0.28, '暴风雪');
+    if (this.ready('blizzard', 7, 4, 1.5) && P().alive) tele(P().getPos(), 3, 1.5, 0.28, '暴风雪');
     const want = hp < 0.35 ? 2 : hp < 0.7 ? 1 : 0;
     if (this.splits < want && !this.clones.length) { this.splits++; this.split(); }
     if (this.clones.length) {
@@ -1187,7 +1187,7 @@ class Wyrm extends RaidBoss {
     if (this.air > 0) {
       this.air -= dt;
       u.pos.y = Math.min(5, u.pos.y + dt * 6);
-      if (this.ready('breath', 3.6, 1) && this.sweeps < 3) {
+      if (this.ready('breath', 3.6, 1, 1.7) && this.sweeps < 3) {
         this.sweeps++; this.say(this.def.lines.big!, 1.5);
         // 一条穿过玩家附近的直线（从场地一边到另一边）
         const ang = Math.random() * Math.PI, dir = { x: Math.cos(ang), z: Math.sin(ang) }, p = P().getPos();
@@ -1202,12 +1202,12 @@ class Wyrm extends RaidBoss {
     if (u.pos.y > 0) u.pos.y = Math.max(0, u.pos.y - dt * 8);
     this.nextAir -= dt;
     if (this.nextAir <= 0) { this.nextAir = 30; this.air = 12; this.sweeps = 0; this.cds.breath = 1.5; this.setPhaseName(1); u.pos.set(c.x, 0, c.z); this.say('（骨翼展开，寒脊飞上半空）', 2); return; }
-    if (this.ready('tail', 6, 3) && P().alive) {
+    if (this.ready('tail', 6, 3, 0.9) && P().alive) {
       const fx = Math.sin(u.yaw), fz = Math.cos(u.yaw), back = { x: u.pos.x - fx * 3.4, z: u.pos.z - fz * 3.4 };
       tele(back, 3.2, 0.9, 0.35, '甩尾');
       if (d2(P().getPos(), back) < 3.4) mechTip('wyrm_tail', '甩尾：别站在骨龙身后');
     }
-    if (this.ready('frost', 8, 5) && P().alive) tele(P().getPos(), 2.8, 1.5, 0.25, '寒霜碎片');
+    if (this.ready('frost', 8, 5, 1.5) && P().alive) tele(P().getPos(), 2.8, 1.5, 0.25, '寒霜碎片');
   }
   setPhaseName(i: number) { this.phase = i; }
 }
@@ -1232,8 +1232,8 @@ class Knights extends RaidBoss {
       for (const u of this.units) if (u.alive) { const v = Math.min(u.maxHp - u.hp, Math.round(u.maxHp * 0.003)); if (v > 0) { u.hp += v; } }
       if (Math.random() < 0.3) CX.particles.emit({ x: this.banner.pos.x, y: 2.5, z: this.banner.pos.z }, { count: 3, color: 0x7aff9a, speed: 0.5, up: 1.5, life: 0.6, size: 0.3 });
     }
-    if (this.blade.alive && this.ready('whirl', 9, 6)) { tele(this.blade.getPos(), 4.2, 1.4, 0.32, '剑刃风暴'); if (Math.random() < 0.5) CX.yell(`剑骑：${this.def.lines.big!.replace('剑骑：', '')}`, '#ff6a40', 1.6); }
-    if (this.ready('charge', 11, 8) && P().alive) tele(P().getPos(), 2.6, 1.3, 0.22, '誓言冲击');
+    if (this.blade.alive && this.ready('whirl', 9, 6, 1.4)) { tele(this.blade.getPos(), 4.2, 1.4, 0.32, '剑刃风暴'); if (Math.random() < 0.5) CX.yell(`剑骑：${this.def.lines.big!.replace('剑骑：', '')}`, '#ff6a40', 1.6); }
+    if (this.ready('charge', 11, 8, 1.3) && P().alive) tele(P().getPos(), 2.6, 1.3, 0.22, '誓言冲击');
     if (this.shield.alive) mechTip('knights', '亡誓骑士团：推荐击杀顺序 盾骑 → 旗骑 → 剑骑');
   }
 }
@@ -1262,7 +1262,7 @@ class Ithran extends RaidBoss {
       }
       if (this.chill > 0) CX.particles.emit({ x: pp.x, y: 1.2, z: pp.z }, { count: this.chill, color: 0xbfe6ff, color2: 0xffffff, speed: 0.6, up: 0.6, radius: 0.6, life: 0.5, size: 0.2 });
     }
-    if (this.ready('comet', this.phase === 2 ? 5 : 7, 4) && P().alive) { tele(pp, 3, 1.5, 0.28, '寒冰彗星'); if (this.phase === 2) for (let i = 0; i < 2; i++) { const a = Math.random() * 6.28, r = 3 + Math.random() * 9; tele({ x: c.x + Math.cos(a) * r, z: c.z + Math.sin(a) * r }, 2.6, 1.8, 0.25, '冰刺'); } }
+    if (this.ready('comet', this.phase === 2 ? 5 : 7, 4, 1.5) && P().alive) { tele(pp, 3, 1.5, 0.28, '寒冰彗星'); if (this.phase === 2) for (let i = 0; i < 2; i++) { const a = Math.random() * 6.28, r = 3 + Math.random() * 9; tele({ x: c.x + Math.cos(a) * r, z: c.z + Math.sin(a) * r }, 2.6, 1.8, 0.25, '冰刺'); } }
     // 冰柱囚笼
     if (this.phase >= 1 && !this.prison && this.ready('prison', 22, 3, 0) && P().alive) {
       prisonAt = { ...pp };
@@ -1407,7 +1407,7 @@ class Kasra extends RaidBoss {
       for (let i = 0; i < 3; i++) { const a = Math.random() * Math.PI * 2; spawnMob('st_spawn', { x: c.x + Math.cos(a) * 8 * S, z: c.z + Math.sin(a) * 8 * S }, true); }
       mechTip('st_spawn', '小沙蝎：血很少，清掉再打首领'); CX.audio.telegraph();
     }
-    if (!this.hidden && this.ready('sting', 9, 5) && P().alive) tele(P().getPos(), 2.6, 1.3, 0.26, '尾刺穿刺');
+    if (!this.hidden && this.ready('sting', 9, 5, 1.3) && P().alive) tele(P().getPos(), 2.6, 1.3, 0.26, '尾刺穿刺');
   }
   cleanupFx() { super.cleanupFx(); this.unit.rig.root.visible = true; P().status.remove('kasra-venom'); }
 }
@@ -1420,7 +1420,7 @@ class Rashid extends RaidBoss {
     if (hp < 0.5) this.setPhase(1);
     const want = hp < 0.3 ? 2 : hp < 0.6 ? 1 : 0;
     while (this.adds < want) { this.adds++; const c = this.center; for (const s of [-1, 1]) spawnMob('st_bandit', { x: c.x + s * 8 * S, z: c.z - 8 * S }, true); this.say(this.def.lines.phase![0], 2.5); }
-    if (this.ready('dyn', 14, 6) && P().alive) {
+    if (this.ready('dyn', 14, 6, 3) && P().alive) {
       const at = { ...P().getPos() };
       this.say(this.def.lines.big!, 2);
       mechTip('rashid_dyn', '炸药：跑到火药桶旁边，让爆炸把桶点着（首领受重伤并眩晕），然后自己离开红圈');
@@ -1434,7 +1434,7 @@ class Rashid extends RaidBoss {
         }
       } });
     }
-    if (this.ready('blade', 9, 4) && P().alive) {
+    if (this.ready('blade', 9, 4, 1.0 + 1 * 0.15) && P().alive) {
       const b = this.unit.getPos(), p = P().getPos(), dl = d2(b, p) || 1, dx = (p.x - b.x) / dl, dz = (p.z - b.z) / dl;
       const ts = this.bs.seq([1, 2, 3, 4].map(k => 1.0 + k * 0.15));   // 11-26 推进红圈（?off=bellspecial = 原值）
       for (let k = 1; k <= 4; k++) tele({ x: b.x + dx * k * 3, z: b.z + dz * k * 3 }, 2.1, ts[k - 1], 0.2, '回旋刀');
@@ -1451,7 +1451,7 @@ class Setekh extends RaidBoss {
     const hp = this.hpPct();
     if (hp < 0.7) this.setPhase(1);
     if (hp < 0.35) this.setPhase(2);
-    if (!this.cast && this.ready('eye', 22, 10)) {
+    if (!this.cast && this.ready('eye', 22, 10, 3)) {
       this.say(this.def.lines.big!, 2.5);
       mechTip('setekh_eye', '法老之眼：读条结束时还面朝法老会被恐惧——转身背对他');
       this.startCast({ name: '法老之眼', dur: 3, onDone: () => {
@@ -1474,7 +1474,7 @@ class Setekh extends RaidBoss {
       for (let i = 0; i < 3; i++) { const a = i / 3 * Math.PI * 2 + 0.4; this.mummies.push(spawnMob('st_mummy', { x: c.x + Math.cos(a) * 9 * S, z: c.z + Math.sin(a) * 9 * S }, true)); }
       this.say(this.def.lines.phase![1], 2.5);
     }
-    if (!this.cast && this.ready('slam', 10, 5) && P().alive) tele(P().getPos(), 3, 1.4, 0.28, '审判之杖');
+    if (!this.cast && this.ready('slam', 10, 5, 1.4) && P().alive) tele(P().getPos(), 3, 1.4, 0.28, '审判之杖');
   }
   dispose() { super.dispose(); for (const s of this.mummies) { const i = CX.enemies.indexOf(s); if (i >= 0) { s.dispose(); CX.enemies.splice(i, 1); } } }
 }
@@ -1485,7 +1485,7 @@ class HiddenBoss extends RaidBoss {
   onEngage() { super.onEngage(); this.more = [new Twist(this.keys[0]), new Twist(this.keys[1])]; }
   script() {
     if (this.hpPct() < 0.5 && this.phase < 1) { this.setPhase(1); this.more.push(new Twist(this.keys[2])); }
-    if (this.ready('slam', 8, 4) && P().alive) tele(P().getPos(), 2.8, 1.3, 0.25, `${this.def.name}之击`);
+    if (this.ready('slam', 8, 4, 1.3) && P().alive) tele(P().getPos(), 2.8, 1.3, 0.25, `${this.def.name}之击`);
   }
 }
 class Warden extends HiddenBoss { keys: [TwistKey, TwistKey, TwistKey] = ['quake', 'lava', 'breath']; }
@@ -1515,8 +1515,8 @@ class Trolls extends RaidBoss {
         this.downT = -1; CX.yell(`${live.name.split(' ').pop()}：起来！——${dead.name.split(' ').pop()}重新站了起来`, '#ff6040', 2.5); CX.audio.roar();
       }
     } else this.downT = -1;
-    if (g.alive && this.ready('boulder', 11, 5) && P().alive) { tele(P().getPos(), 3.5, 1.8, 0.3, '冰块投掷'); if (Math.random() < 0.5) this.say(this.def.lines.big!, 1.6); }
-    if (m.alive && this.ready('smash', 9, 7)) tele(m.getPos(), 5.5, 1.4, 0.3, '震地');
+    if (g.alive && this.ready('boulder', 11, 5, 1.8) && P().alive) { tele(P().getPos(), 3.5, 1.8, 0.3, '冰块投掷'); if (Math.random() < 0.5) this.say(this.def.lines.big!, 1.6); }
+    if (m.alive && this.ready('smash', 9, 7, 1.4)) tele(m.getPos(), 5.5, 1.4, 0.3, '震地');
   }
 }
 
@@ -1527,7 +1527,7 @@ class Urga extends RaidBoss {
   script() {
     if (this.hpPct() < 0.5) this.setPhase(1);
     if (this.ready('totem', 25, 6, 0)) { const u = this.unit.getPos(), a = Math.random() * Math.PI * 2; this.totems.push(spawnMob('tc_totem', { x: u.x + Math.cos(a) * 5, z: u.z + Math.sin(a) * 5 })); mechTip('urga_totem', '霜火图腾：附近的萨满受到伤害 -50%，先拆图腾'); CX.audio.telegraph(); }
-    if (!this.cast && this.ready('lance', 18, 10)) {
+    if (!this.cast && this.ready('lance', 18, 10, 3)) {
       const sh = Math.round(this.unit.maxHp * 0.025);
       this.say(this.def.lines.big!, 2.5);
       mechTip('urga_lance', '冰枪：3 秒内打掉护盾就能打断，否则大量冰霜伤害');
@@ -1536,8 +1536,8 @@ class Urga extends RaidBoss {
         onBreak: () => { this.stun = 2.5; CX.yell('护盾破碎！「冰枪」被打断', '#3f3', 2); CX.audio.interrupt(); } });
     }
     if (this.cast?.shield !== undefined) CX.$('cb-name').textContent = `冰枪（护盾 ${Math.max(0, Math.round(this.cast.shield!))}）`;
-    if (!this.cast && this.ready('nova', 12, 8)) tele(this.unit.getPos(), 6, 1.6, 0.3, '冰霜新星');
-    if (this.phase >= 1 && this.ready('storm', 8, 2) && P().alive) { const p = P().getPos(); for (let k = 0; k < 3; k++) tele({ x: p.x + (Math.random() - 0.5) * 8, z: p.z + (Math.random() - 0.5) * 8 }, 2.4, 1.5, 0.22, '冰雹'); }
+    if (!this.cast && this.ready('nova', 12, 8, 1.6)) tele(this.unit.getPos(), 6, 1.6, 0.3, '冰霜新星');
+    if (this.phase >= 1 && this.ready('storm', 8, 2, 1.5) && P().alive) { const p = P().getPos(); for (let k = 0; k < 3; k++) tele({ x: p.x + (Math.random() - 0.5) * 8, z: p.z + (Math.random() - 0.5) * 8 }, 2.4, 1.5, 0.22, '冰雹'); }
   }
   dispose() { super.dispose(); for (const s of this.totems) { const i = CX.enemies.indexOf(s); if (i >= 0) { s.dispose(); CX.enemies.splice(i, 1); } } }
 }
@@ -1549,7 +1549,7 @@ class Holger extends RaidBoss {
     const hp = this.hpPct();
     if (hp < 0.7) this.setPhase(1);
     if (hp < 0.35) this.setPhase(2);
-    if (!this.cast && this.ready('stomp', 10, 5)) tele(this.unit.getPos(), 6.5, 1.6, 0.32, '践踏');
+    if (!this.cast && this.ready('stomp', 10, 5, 1.6)) tele(this.unit.getPos(), 6.5, 1.6, 0.32, '践踏');
     if (!this.cast && this.ready('throw', 20, 12, 0) && (P().alive && !P().status.isInvulnerable && d2(P().getPos(), this.unit.getPos()) < 8 || this.bs.cancel())) {   // 11-26 bs.cancel()：放行了但没扔（玩家不在 / 无敌 / 太远）= 撤掉刚登记的判定拍，恒为 false
       const c = this.center, a = Math.random() * Math.PI * 2, R = this.arenaR - 2.5;
       const land = { x: c.x + Math.cos(a) * R, z: c.z + Math.sin(a) * R };
@@ -1560,13 +1560,13 @@ class Holger extends RaidBoss {
       tele(land, 2, 1.9, 0.2, '冰锥');
       mechTip('holger_throw', '被扔出去了：先离开冰锥红圈');
     }
-    if (this.phase >= 1 && this.ready('aval', 14, 2) && P().alive) {
+    if (this.phase >= 1 && this.ready('aval', 14, 2, 1.7) && P().alive) {
       const c = this.center, R = this.arenaR, pp = P().getPos(), ang = Math.random() * Math.PI, dir = { x: Math.cos(ang), z: Math.sin(ang) };
       const off0 = (pp.x - c.x) * -dir.z + (pp.z - c.z) * dir.x;
       for (const off of [off0, off0 + (Math.random() < 0.5 ? 5 : -5)]) { const half = Math.sqrt(Math.max(4, R * R - off * off)); for (let s = -half; s <= half; s += 3) tele({ x: c.x + dir.x * s - dir.z * off, z: c.z + dir.z * s + dir.x * off }, 2, 1.7, 0.25, '雪崩'); }
       mechTip('holger_aval', '雪崩：一排排雪球滚过来，往线的两侧走');
     }
-    if (this.phase >= 2 && !this.cast && this.ready('armor', 30, 3)) {
+    if (this.phase >= 2 && !this.cast && this.ready('armor', 30, 3, 5)) {
       const sh = Math.round(this.unit.maxHp * 0.05);
       this.say(this.def.lines.phase![1], 2.5);
       this.startCast({ name: `冰封护甲（护盾 ${sh}）`, dur: 5, shield: sh, shieldMax: sh,
@@ -1590,7 +1590,7 @@ class Overseer extends RaidBoss {
       pp.x += bt.dir * sp * dt; mechTip('forge_belt', '传送带：会把你送进场边的熔渣池，走出去或者翻滚离开');
     }
     for (const a of run!.props.belts) a.position.y = 0.1 + Math.sin(CX.T * 6 + a.position.x) * 0.04;
-    if (this.ready('whip', 8, 4) && P().alive) {
+    if (this.ready('whip', 8, 4, 1.0 + 1 * 0.12) && P().alive) {
       const b = this.unit.getPos(), p = P().getPos(), dl = d2(b, p) || 1, dx = (p.x - b.x) / dl, dz = (p.z - b.z) / dl;
       const ts = this.bs.seq([1, 2, 3, 4].map(k => 1.0 + k * 0.12));   // 11-26 推进红圈（?off=bellspecial = 原值）
       for (let k = 1; k <= 4; k++) tele({ x: b.x + dx * k * 2.6, z: b.z + dz * k * 2.6 }, 1.9, ts[k - 1], 0.24, '鞭笞');
@@ -1620,7 +1620,7 @@ class ForgeGolem extends RaidBoss {
     if (this.heat >= 100) {
       this.heat = 0; hurtPlayer(0.45, 'fire', this.unit); CX.spawnRing(this.center, this.arenaR, '#ff5010', 0.6); CX.feel.kick(0.6); CX.audio.bossSlam(); CX.yell('过热爆炸！', '#ff5010', 2);
     }
-    if (this.stun <= 0 && this.ready('hammer', 9, 5) && P().alive) { tele(P().getPos(), 3, 1.4, 0.28, '锻锤'); this.unit.rig.anim?.play('heavy'); }
+    if (this.stun <= 0 && this.ready('hammer', 9, 5, 1.4) && P().alive) { tele(P().getPos(), 3, 1.4, 0.28, '锻锤'); this.unit.rig.anim?.play('heavy'); }
     if (Math.random() < this.heat / 400) CX.particles.emit({ x: this.unit.pos.x, y: 2.5, z: this.unit.pos.z }, { count: 2, color: 0xffffff, color2: 0xff8040, speed: 1, up: 3, radius: 1, life: 0.7, size: 0.4 });
   }
 }
@@ -1632,7 +1632,7 @@ class Master extends RaidBoss {
     const hp = this.hpPct();
     if (hp < 0.6) this.setPhase(1);
     if (hp < 0.3) this.setPhase(2);
-    if (!this.cast && this.ready('pour', 13, 5) && P().alive) {
+    if (!this.cast && this.ready('pour', 13, 5, 2.4) && P().alive) {
       const at = { ...P().getPos() };
       this.say(this.def.lines.big!, 2);
       tele(at, 3.8, 2.4, 0.34, '浇注', { onEnd: () => {
@@ -1644,7 +1644,7 @@ class Master extends RaidBoss {
         }
       } });
     }
-    if (this.ready('wave', 15, 9) && P().alive) {
+    if (this.ready('wave', 15, 9, 1.7) && P().alive) {
       const c = this.center, R = this.arenaR, pp = P().getPos(), ang = Math.random() * Math.PI, dir = { x: Math.cos(ang), z: Math.sin(ang) };
       const off = (pp.x - c.x) * -dir.z + (pp.z - c.z) * dir.x, half = Math.sqrt(Math.max(4, R * R - off * off));
       for (let s = -half; s <= half; s += 3) tele({ x: c.x + dir.x * s - dir.z * off, z: c.z + dir.z * s + dir.x * off }, 2.1, 1.7, 0.26, '熔铁浪');

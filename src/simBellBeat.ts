@@ -137,7 +137,7 @@ const ONLY1 = process.argv.includes('--fights');
 const PATIENCE = (() => { const a = process.argv.find(x => x.startsWith('--patience=')); return a ? +a.slice(11) : 3; })();
 if (PATIENCE !== 3) console.log(`（敏感度：踩拍型重击最多等 ${PATIENCE} 秒对判定拍）`);
 /** 11-26 新增统计（判定拍覆盖率等）：任一 11-26 新开关开着、或 --cov 时才打印——四个新开关全关时输出与 6c1524f 逐字节一致 */
-const EXT = process.argv.includes('--cov') || BELL.melee || BELL.special;
+const EXT = process.argv.includes('--cov') || BELL.melee || BELL.special || BELL.cue2raid;
 const covAgg: Record<string, { mech: number; mechCue: number; melee: number; meleeCue: number }> = {};
 let worstMStretch = 0, worstMWait = 0;
 // ---------------------------------------------------------------- 1. 一对一首领战
@@ -256,21 +256,23 @@ function raidModel(id: string, ms: RM[]) {
     bs.endScript();
     for (const q of c.cues(c.t - 1, c.t + 30)) { const k = Math.round(q.time * 1000); if (seen.has(k)) continue; seen.add(k); cueN++; if ((q.time - q.at) / c.period >= 2 - 1e-3) early++; }
   }
-  return { mech: bs.cov.mech, mechCue: bs.cov.mechCue, seq: bs.cov.seq, seqBeat: bs.cov.seqBeat, seqSame: bs.cov.seqSame, cueN, early, q: bs.quant };
+  return { plan: bs.plan, mech: bs.cov.mech, mechCue: bs.cov.mechCue, seq: bs.cov.seq, seqBeat: bs.cov.seqBeat, seqSame: bs.cov.seqSame, cueN, early, q: bs.quant };
 }
-/** 模型里每招带给 ready() 的 lead（与 raid.ts 调用处一致）：11-26 立即生效的机制 = 0，其余此时还不带（= 原行为） */
-const BELL_MODEL_LEAD = (m: RM): number | undefined => m.k === 'imm' ? 0 : undefined;
+/** 模型里每招带给 ready() 的 lead（与 raid.ts 调用处一致）：立即生效 = 0；红圈 = 第一排落地延迟；读条 = 读条时长；冲锋 = 刨地 1.4；妮丝牵引只在 bellspecial 开时带 */
+const BELL_MODEL_LEAD = (m: RM): number | undefined => m.k === 'imm' ? 0 : m.k === 'pull' ? (BELL.special ? 1.6 : undefined) : m.k === 'charge' ? 1.4 : m.ts ? m.ts[0] : m.lead;
 if (EXT) {
   console.log('\n  [11-26] 脚本首领模型（22 个 raid.ts 首领，各 240 秒；与 raid.ts 共用 core/BellScript）：');
-  let mech = 0, cue = 0, sq = 0, sb = 0, ss = 0, cn = 0, ce = 0, wst = 0, wwait = 0;
+  let mech = 0, cue = 0, sq = 0, sb = 0, ss = 0, cn = 0, ce = 0, wst = 0, wwait = 0, pn = 0, pf = 0, pd = 0;
   const rows: string[] = [];
   for (const [id, ms] of Object.entries(RAID_MODEL)) {
     const r = raidModel(id, ms); mech += r.mech; cue += r.mechCue; sq += r.seq; sb += r.seqBeat; ss += r.seqSame; cn += r.cueN; ce += r.early;
+    pn += r.plan.n; pf += r.plan.fallback; pd += r.plan.dropped;
     wst = Math.max(wst, r.q.maxStretchErr); wwait = Math.max(wwait, r.q.maxWaitRatio);
     rows.push(`${id} ${pct(r.mechCue / Math.max(1, r.mech))}`);
   }
   for (let i = 0; i < rows.length; i += 6) console.log('    ' + rows.slice(i, i + 6).join('   '));
   console.log(`    机制判定拍覆盖率 ${pct(cue / Math.max(1, mech))}（${cue}/${mech}）  推进红圈 ${sq} 排：落在拍上 ${pct(sb / Math.max(1, sq))}、与上一排挤在同一拍 ${pct(ss / Math.max(1, sq))}  判定拍 ${cn} 个，≥ 2 拍提前可见 ${pct(ce / Math.max(1, cn))}`);
+  console.log(`    提前定拍（bellcue2raid ${BELL.cue2raid ? '开' : '关'}）：定拍 ${pn} 次，等不起退回原逻辑 ${pf} 次，作废撤拍 ${pd} 次`);
   check(wst <= BELL_RULES.quantTol + 1e-9 && wwait <= BELL_RULES.quantTol + 1e-9, `脚本首领：吸拍伸缩最大 ${pct(wst)}、等拍最长占冷却 ${pct(wwait)}（都 ≤ 15%）`);
 }
 
