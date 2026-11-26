@@ -565,6 +565,8 @@ slider('heavy', () => BELL_RULES.perfectHeavyDmg, v => BELL_RULES.perfectHeavyDm
 slider('hcd', () => P.heavyCd, v => P.heavyCd = v, v => `${v.toFixed(1)} 秒`);
 $<HTMLInputElement>('mute').addEventListener('change', e => P.mute = (e.target as HTMLInputElement).checked);
 $<HTMLInputElement>('quant').checked = BELL.quant; $<HTMLInputElement>('quant').addEventListener('change', e => BELL.quant = (e.target as HTMLInputElement).checked);
+// 11-26 首领近战普攻对拍（同游戏 ?off=bellmelee；关掉时已登记的近战拍在下一次出手前作废）
+$<HTMLInputElement>('melee').checked = BELL.melee; $<HTMLInputElement>('melee').addEventListener('change', e => { brain.base.dropMeleeCue(); BELL.melee = (e.target as HTMLInputElement).checked; (e.target as HTMLElement).blur(); });
 $('restart').addEventListener('click', e => { startFight(); (e.target as HTMLElement).blur(); });
 // 11-25 战斗特写两个勾选框（同游戏 ?off=bellslow / bellcam；游戏里是设置「战斗特写」一个开关管两档）
 $<HTMLInputElement>('cam-slow').checked = BELL.slow; $<HTMLInputElement>('cam-slow').addEventListener('change', e => { BELL.slow = (e.target as HTMLInputElement).checked; if (!BELL.slow && feel.slow?.tag === 'dodge') feel.slow = null; (e.target as HTMLElement).blur(); });
@@ -587,6 +589,7 @@ function panelFrame(raw: number) {
     ['回响', fight ? `${fight.echo}/${BELL_RULES.echoMax}（累计 ${s!.echoGained}）` : '—'],
     ['爆发次数', s ? `${s.bursts}${fight?.exec ? ` · 处决中 ${fight.exec.left.toFixed(1)}s` : ''}` : '—'],
     ['上一下', lastDelta ? `${lastDelta.kind} ${lastDelta.ms >= 0 ? '+' : ''}${lastDelta.ms.toFixed(0)}ms ${lastDelta.ok ? '✓ 完美' : lastDelta.empty ? '空拍（不判定）' : '落拍'}` : '—'],
+    ['判定拍覆盖', (() => { const c = brain.cov, m = brain.base.meleeStat, p2 = (a: number, b: number) => b ? `${Math.round(a / b * 100)}%` : '—'; return `机制 ${p2(c.mechCue, c.mech)}（${c.mechCue}/${c.mech}）· 近战 ${p2(m.cued, m.n)}（${m.cued}/${m.n}）`; })()],
     ['受击', `${player.hitsTaken} 次 / ${Math.round(player.dmgTaken)}（训练场不死）`],
   ].map(([k, v]) => `<div><span>${k}</span>${v}</div>`).join('');
   $<HTMLDivElement>('hpfill').style.width = `${Math.max(0, hpP * 100)}%`;

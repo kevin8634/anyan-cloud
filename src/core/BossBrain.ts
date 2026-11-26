@@ -98,7 +98,11 @@ export class BossBrain {
     const cfg = { ...def.config, patrolRadius: 0 };   // Boss 不巡逻，站桩等人
     this.base = new EnemyBrain(self, spawn, cfg, (t, dmg) => this.hit(t, dmg * this.phase.damageMul!, 'physical'), rng);
     this.beat = BELL.on ? new BeatClock(bellTableForBoss(def)) : null;
+    // 11-26 首领近战普攻对拍（?off=bellmelee；?off=bellquant 也关）：只有首领的 EnemyBrain 设，小怪不变
+    if (this.beat) this.base.meleeBeat = () => (this.inCombat && BELL.melee && BELL.quant ? this.beat : null);
   }
+  /** 11-26 判定拍覆盖率统计（模拟 / 调试）：机制出招次数 / 其中登记为判定拍的次数（近战见 base.meleeStat） */
+  readonly cov = { mech: 0, mechCue: 0 };
 
   get phase(): BossPhase { return { damageMul: 1, speedMul: 1, ...this.def.phases[this.phaseIndex] }; }
   get isCasting() { return !!this.casting; }
@@ -182,7 +186,7 @@ export class BossBrain {
       this.beat?.setPhase(this.phaseIndex);
       if (this.pendingAb?.plan) this.dropPending();   // 11-25 换阶段：已定好拍的机制作废（含已登记的判定拍）
       this.events.onPhase?.(ph, this.phaseIndex);
-      if (ph.onEnter) { const ab = this.ability(ph.onEnter); if (ab) this.use(ab, null); }
+      if (ph.onEnter) { const ab = this.ability(ph.onEnter); if (ab) { this.cov.mech++; this.use(ab, null); } }
       this.gcd = 2;   // 转阶段给玩家喘口气
     }
   }
@@ -218,6 +222,7 @@ export class BossBrain {
           if (base > 0) { q.maxStretchErr = Math.max(q.maxStretchErr, Math.abs(L / base - 1)); q.maxImpactErrMs = Math.max(q.maxImpactErrMs, Math.abs(B.nearest(now + L).delta) * 1000); }
           else q.maxImpactErrMs = Math.max(q.maxImpactErrMs, Math.abs(now - pl.impact) * 1000);
           const c = pl.cue; this.pendingAb = null;
+          this.cov.mech++; if (c !== null) this.cov.mechCue++;
           this.use(ab, player, base > 0 ? L : undefined);
           if (this.casting && this.casting.ab === ab) this.casting.cue = c;
           this.gcd = this.def.globalCooldown;
@@ -234,6 +239,7 @@ export class BossBrain {
       else q.unaligned++;
     }
     this.pendingAb = null;
+    this.cov.mech++; if (cue !== null) this.cov.mechCue++;
     this.use(ab, player, lead);
     if (this.casting && this.casting.ab === ab) this.casting.cue = cue;
     this.gcd = this.def.globalCooldown;
@@ -257,6 +263,7 @@ export class BossBrain {
         break;
       }
       case 'cast':
+        this.base.dropMeleeCue();   // 11-26 读条期间不近战：已登记的近战拍作废（读完 / 被打断后重新对拍）
         this.casting = { ab, elapsed: 0, dur: lead ?? ab.castTime };
         this.events.onCastStart?.(ab.name, this.casting.dur);
         break;
@@ -320,6 +327,7 @@ export class BossBrain {
   private reset() {
     this.inCombat = false;
     this.dropPending();
+    this.base.dropMeleeCue();
     if (this.beat) { bellDisengage(this.beat); this.bellSrc = null; this.beat.reset(); }
     this.phaseIndex = 0;
     this.cds.clear();

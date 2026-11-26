@@ -784,6 +784,9 @@ abstract class RaidBoss {
     e.ccImmune = true;
     const base = new EnemyBrain(e, e.getPos(), { ...enemyConfig(e.type), leashRange: 99, patrolRadius: 0 },   // 11-18 e.type = 副本里放大过距离的那份
       (tg, dd) => { if (this.stun <= 0) { enemyStrike(e, tg, dd * this.dmgMul * this.unitMul(e) * (dgxRun()?.enraged ? 2 : 1)); this.onStrike(e); } });
+    // 11-26 首领近战普攻对拍（?off=bellmelee / bellquant 关）：下一击吸到 ±15% 内的拍点并登记为判定拍；眩晕时这一击被吞掉 = 不登记
+    base.meleeBeat = () => (BELL.melee && BELL.quant && this.engaged ? this.bell : null);
+    base.meleeGate = () => this.stun <= 0;
     e.brain = {
       update: (dt: number, p: CombatUnit | null): AIIntent => {
         const it = base.update(dt, p) as AIIntent & { casting?: { name: string; progress: number } | null; phaseIndex?: number };

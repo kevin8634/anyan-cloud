@@ -36,7 +36,8 @@ class U implements CombatUnit {
 type Mode = 'off' | 'naive' | 'rhythm' | 'farm';
 const MODE_NAME: Record<Mode, string> = { off: '关    ', naive: '随手  ', rhythm: '踩拍  ', farm: '踩拍+空滚' };
 interface FightResult { ttk: number; killed: boolean; empty: number; cueN: number; cueEarly: number; cueLeadSum: number; judged: number; perfect: number; perfDodge: number; perfHeavy: number; echo: number; bursts: number; hitsTaken: number; rolls: number;
-  q: { n: number; stretch: number; wait: number; impactMs: number; unaligned: number }; mechPerMin: number }
+  q: { n: number; stretch: number; wait: number; impactMs: number; unaligned: number }; mechPerMin: number;
+  cov: { mech: number; mechCue: number; melee: number; meleeCue: number; mStretch: number; mWait: number } }
 
 function fight(def: BossDef, bossHp: number, mode: Mode, seed: number, diff: BellDifficulty = 'normal'): FightResult {
   BELL.on = mode !== 'off'; BELL.judge = BELL.quant = BELL.burst = BELL.on;
@@ -104,7 +105,7 @@ function fight(def: BossDef, bossHp: number, mode: Mode, seed: number, diff: Bel
             const threats: number[] = [];
             for (const tg of bb.activeTelegraphs) if (Math.hypot(tg.pos.x - p.pos.x, tg.pos.z - p.pos.z) <= tg.radius) threats.push(ct + tg.remaining);
             if (bb.isCasting) for (const e of castEnds) if (e > t) threats.push(ct + (e - t));
-            const cue = f.clock.cues(ct + 0.03, ct + 3).find(c => !threats.some(x => Math.abs(x - c.time) < 0.06));
+            const cue = f.clock.cues(ct + 0.03, ct + PATIENCE).find(c => !threats.some(x => Math.abs(x - c.time) < 0.06));
             heavyAt = cue ? t + (cue.time - ct) + gauss(0.05) : t;
           } else heavyAt = t + (f.clock.nextBeat(ct) - ct) + gauss(0.05);
         } else heavyAt = t;
@@ -122,7 +123,8 @@ function fight(def: BossDef, bossHp: number, mode: Mode, seed: number, diff: Bel
   const st = f?.stats;
   const q = bb.quant;
   return { ttk: t, killed: !b.alive, empty: st?.empty ?? 0, cueN, cueEarly, cueLeadSum, judged: st?.judged ?? 0, perfect: st?.perfect ?? 0, perfDodge: st?.perfectDodge ?? 0, perfHeavy: st?.perfectHeavy ?? 0, echo: st?.echoGained ?? 0, bursts: st?.bursts ?? 0,
-    hitsTaken, rolls: st?.judgedDodge ?? 0, q: { n: q.n, stretch: q.maxStretchErr, wait: q.maxWaitRatio, impactMs: q.maxImpactErrMs, unaligned: q.unaligned }, mechPerMin: mech / (t / 60) };
+    hitsTaken, rolls: st?.judgedDodge ?? 0, q: { n: q.n, stretch: q.maxStretchErr, wait: q.maxWaitRatio, impactMs: q.maxImpactErrMs, unaligned: q.unaligned }, mechPerMin: mech / (t / 60),
+    cov: { mech: bb.cov.mech, mechCue: bb.cov.mechCue, melee: bb.base.meleeStat.n, meleeCue: bb.base.meleeStat.cued, mStretch: bb.base.meleeStat.maxStretch, mWait: bb.base.meleeStat.maxWaitRatio } };
 }
 
 // 敏感度：--vuln=0.6 改处决窗口受伤加成（默认 0.3）
@@ -130,6 +132,13 @@ function fight(def: BossDef, bossHp: number, mode: Mode, seed: number, diff: Bel
 // 敏感度：--heavy=0.2 改完美重击伤害加成（默认 0.15）；BELL_OFF=bellheavy 关掉
 { const a = process.argv.find(x => x.startsWith('--heavy=')); if (a) BELL_RULES.perfectHeavyDmg = +a.slice(8); console.log(`（完美重击伤害 ${BELL.heavy ? '+' + Math.round(BELL_RULES.perfectHeavyDmg * 100) + '%' : '关（bellheavy）'}，处决窗口 +${Math.round(BELL_RULES.execVuln * 100)}%）`); }
 const ONLY1 = process.argv.includes('--fights');
+// 11-26 敏感度：--patience=0.4 踩拍型重击最多等几秒去对判定拍（默认 3 秒 = 原机器人）
+const PATIENCE = (() => { const a = process.argv.find(x => x.startsWith('--patience=')); return a ? +a.slice(11) : 3; })();
+if (PATIENCE !== 3) console.log(`（敏感度：踩拍型重击最多等 ${PATIENCE} 秒对判定拍）`);
+/** 11-26 新增统计（判定拍覆盖率等）：任一 11-26 新开关开着、或 --cov 时才打印——四个新开关全关时输出与 6c1524f 逐字节一致 */
+const EXT = process.argv.includes('--cov') || BELL.melee;
+const covAgg: Record<string, { mech: number; mechCue: number; melee: number; meleeCue: number }> = {};
+let worstMStretch = 0, worstMWait = 0;
 // ---------------------------------------------------------------- 1. 一对一首领战
 const SEEDS = Array.from({ length: 10 }, (_, i) => i + 1);
 const W = WORLD_BOSSES;
@@ -164,6 +173,7 @@ for (const B of BOSSES) {
     const qn = rs.reduce((s, r) => s + r.q.n, 0), qun = rs.reduce((s, r) => s + r.q.unaligned, 0);
     const qs = Math.max(...rs.map(r => r.q.stretch)), qw = Math.max(...rs.map(r => r.q.wait)), qi = Math.max(...rs.map(r => r.q.impactMs));
     if (m !== 'off') { cueAgg[m] ??= { n: 0, early: 0, lead: 0 }; for (const r of rs) { cueAgg[m].n += r.cueN; cueAgg[m].early += r.cueEarly; cueAgg[m].lead += r.cueLeadSum; } }
+    if (m !== 'off') { const a = covAgg[m] ??= { mech: 0, mechCue: 0, melee: 0, meleeCue: 0 }; for (const r of rs) { a.mech += r.cov.mech; a.mechCue += r.cov.mechCue; a.melee += r.cov.melee; a.meleeCue += r.cov.meleeCue; worstMStretch = Math.max(worstMStretch, r.cov.mStretch); worstMWait = Math.max(worstMWait, r.cov.mWait); } }
     if (m !== 'off') { worstStretch = Math.max(worstStretch, qs); worstWait = Math.max(worstWait, qw); worstImpact = Math.max(worstImpact, qi); totalQ += qn; totalUn += qun; }
     summary[m].perf.push(pr); summary[m].dTtk.push(d); summary[m].bursts.push(bursts); summary[m].echo.push(echo); summary[m].ttk.push(ttk); summary[m].empty.push(avg(rs.map(r => r.empty))); summary[m].hits.push(avg(rs.map(r => r.hitsTaken)));
     const kills = rs.filter(r => r.killed).length;
@@ -182,6 +192,13 @@ check(worstImpact <= 20.5, `出招量化：落点离拍最大 ${worstImpact.toFi
 { const all = Object.values(cueAgg); const n = all.reduce((x, y) => x + y.n, 0), e = all.reduce((x, y) => x + y.early, 0), ls = all.reduce((x, y) => x + y.lead, 0);
   console.log(`    判定拍 ${n} 个（随手 / 踩拍 / 空滚合计）：登记时离拍平均 ${(ls / Math.max(1, n)).toFixed(2)} 拍，≥ 2 拍提前可见 ${pct(e / Math.max(1, n))}${BELL.cue2 ? '' : '（bellcue2 关：首领不提前定拍）'}`); }
 console.log(`    量化共 ${totalQ} 次，等满 15% 仍未对齐（按原时机出招）${totalUn} 次（${pct(totalUn / Math.max(1, totalQ))}）`);
+if (EXT) {
+  // 11-26 判定拍覆盖率：首领出招（机制 + 近战普攻）中有多少登记为判定拍
+  console.log(`  [11-26] 判定拍覆盖率（首领出招中登记为判定拍的比例；新开关 melee=${BELL.melee ? '开' : '关'}）：`);
+  for (const m of ['naive', 'rhythm', 'farm'] as Mode[]) { const a = covAgg[m]; if (!a) continue;
+    console.log(`    ${MODE_NAME[m]}：机制 ${pct(a.mechCue / Math.max(1, a.mech))}（${a.mechCue}/${a.mech}）  近战 ${pct(a.meleeCue / Math.max(1, a.melee))}（${a.meleeCue}/${a.melee}）  合计 ${pct((a.mechCue + a.meleeCue) / Math.max(1, a.mech + a.melee))}`); }
+  check(worstMStretch <= BELL_RULES.quantTol + 1e-9 && worstMWait <= BELL_RULES.quantTol + 1e-9, `近战对拍：攻击间隔伸缩最大 ${pct(worstMStretch)}、首击等拍最长占攻击间隔 ${pct(worstMWait)}（都 ≤ 15%）`);
+}
 check(avg(summary.rhythm.perf) > avg(summary.naive.perf), '踩拍打法完美率高于随手打法');
 console.log(`    踩拍 vs 随手 TTK：${avg(summary.rhythm.ttk).toFixed(1)}s vs ${avg(summary.naive.ttk).toFixed(1)}s（${avg(summary.rhythm.ttk) < avg(summary.naive.ttk) ? '踩拍更快' : '踩拍不比随手快'}）；逐首领踩拍更快 ${summary.rhythm.ttk.filter((x, i) => x < summary.naive.ttk[i]).length}/${summary.rhythm.ttk.length}`);
 if (BELL.cueonly) console.log(`    空滚（farm）比踩拍多回响 ${(avg(summary.farm.echo) - avg(summary.rhythm.echo)).toFixed(1)}/场（只判定出招拍：空拍翻滚不判定，空滚刷层已无意义）`);
