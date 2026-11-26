@@ -1,11 +1,12 @@
 // ========== 节拍训练场（11-25）：独立单 HTML，双击浏览器打开，测打击感与钟鸣节拍 ==========
 // 规则全部复用游戏真实代码（不另写一套）：
 //   core/BellBeat（节拍时钟 / 出招量化 / 判定 / 回响 / 爆发 / 处决）、core/BossBrain（首领 AI + 出招对齐拍点）、core/Dodge（翻滚）、
-//   core/HitFeel（顿帧 / 震屏）、core/SkillFeel（技能手感 JSON 读取层）、core/Combat（伤害结算 / 状态）、data/bell_beats（44 条节拍表）。
+//   core/HitFeel（顿帧 / 震屏）、core/SkillFeel（Castwright 导出包读取层）+ core/CwFeel（hitFeel 分段打击感执行器，同游戏）、core/Combat（伤害结算 / 状态）、data/bell_beats（44 条节拍表）。
+//   Castwright：拖入 bundle.json（或单个时间轴 / 技能 JSON），左 / 右键套用某技能 id 后按 hitFeel 段驱动打击感、用 vfx-three 播时间轴特效（arena/cwarena.ts）；?cw=1 连本机 cw serve 热改。
 // 画面只用 three.js 程序几何（胶囊玩家、方块 / 大胶囊首领、地面网格），不读游戏美术包；表现层（HUD / 金环 / 冲击波 / 钟声 / 顿帧 / 震屏）
 // 按 src/web/bellbeat.ts 移植——那个文件依赖游戏的 Ctx / bossfx / vfx / models，不能直接打进来，这里用同样的 CSS、数值和时序重画。
 // 不 import src/dlc：资料片首领只读 bell_beats 表（按名字登记），机制用训练场通用 4 招。
-// URL：?boss=<表 key 或名字>&diff=normal|heroic|200|150&bpm=<倍率>&off=<同游戏的 ?off= 开关>
+// URL：?boss=<表 key 或名字>&diff=normal|heroic|200|150&bpm=<倍率>&off=<同游戏的 ?off= 开关，含 cwfeel>&cw=1（连本机 cw serve，可加 &cwws= / &cwhttp=，只认本机地址）
 import * as THREE from 'three';
 import { BELL, BELL_RULES, BeatClock, BeatTick, BellBeatFight, BellBeatTable, BellDifficulty, BellListener, BellSource, BellTone, JudgeResult, bellActive, bellClearAll, bellFlagsFromOff, bellOn, cueLeadBeats, judgeAt, windowFor } from '../src/core/BellBeat';
 import { BossBrain, BossDef, BossIntent } from '../src/core/BossBrain';
@@ -14,6 +15,8 @@ import { DodgeRoll } from '../src/core/Dodge';
 import { FEEL_TABLE, HitFeel, slowCurve } from '../src/core/HitFeel';
 import { BELL_CAM, bellBouncePose, blurOf, camWeight } from '../src/core/BellCam';   // 11-25 战斗特写（同游戏数值 / 曲线）
 import { SKILL_FEEL, ResolvedFeel } from '../src/core/SkillFeel';
+import { cwArena } from './cwarena';
+declare const __CW_SELFTEST__: string;   // arena/build.mjs 内嵌的自检导出包（arena/cw_selftest）
 import type { Element, ResolvedSkill, SkillDef } from '../src/core/types';
 import { BELL_BEATS, RAID_BELL_BEATS } from '../src/data/bell_beats';
 import { SKILLS } from '../src/data/warrior';
@@ -186,6 +189,8 @@ const hud = { root: $('bell-hud'), track: $('bh-track'), win: $('bh-win'), info:
 { const row = $('bh-row'); for (let i = 0; i < BELL_RULES.echoMax; i++) { const c = document.createElement('div'); c.className = 'bh-c'; row.insertBefore(c, hud.btn); hud.cells.push(c); }
   for (let i = 0; i < 16; i++) { const m = document.createElement('div'); m.className = 'bh-m'; m.style.display = 'none'; hud.track.appendChild(m); hud.marks.push(m); }
   hud.btn.addEventListener('pointerdown', e => { e.stopPropagation(); e.preventDefault(); doBurst(); }); }
+const cwMarks: HTMLElement[] = [];
+for (let i = 0; i < 8; i++) { const m = document.createElement('div'); m.className = 'bh-cw'; m.style.display = 'none'; hud.track.appendChild(m); cwMarks.push(m); }
 function hudFrame() {
   if (!fight || !bellOn('hud')) { hud.root.style.display = 'none'; return; }
   hud.root.style.display = 'block';
@@ -202,6 +207,15 @@ function hudFrame() {
     m.style.left = `${(x * 100).toFixed(2)}%`;
     const cue = !cueOnly || c.isCue(b.time);
     m.className = !cue ? 'bh-m dim' : `bh-m${b.accent || cueOnly ? ' ac' : ''}${cueOnly && b.time - t <= armT && b.time > t ? ' arm' : ''}${Math.abs(b.time - t) * 1000 <= fight!.windowMs / 2 ? ' hit' : ''}`;
+  });
+  // Castwright：即将触发的 hitFeel 段（青 = 普通段，金框 = 节拍判定点）画在同一条拍轴上
+  const pend = cw.pending();
+  cwMarks.forEach((m, i) => {
+    const p = pend[i]; if (!p) { m.style.display = 'none'; return; }
+    const x = J + p.dt / H * (1 - J);
+    m.style.display = x < -0.02 || x > 1.02 ? 'none' : 'block';
+    m.style.left = `${(x * 100).toFixed(2)}%`;
+    m.className = `bh-cw${p.judge ? ' judge' : ''}${p.beat ? '' : ' free'}`;
   });
   hud.cells.forEach((cell, i) => { cell.classList.toggle('on', i < fight!.echo); cell.style.display = bellOn('burst') ? '' : 'none'; });
   hud.root.classList.toggle('full', fight.burstReady);
@@ -289,6 +303,18 @@ function burstCamFrame() {
 
 // ---------------------------------------------------------------- 战斗状态
 const feel = new HitFeel({ shake: true, shakeIntensity: 1, hitStop: true });
+// Castwright（arena/cwarena.ts）：hitFeel 分段打击感 + vfx-three 时间轴特效 + ?cw=1 热改
+const cw = cwArena({
+  scene, camera, feel,
+  player: () => ({ pos: player.pos, facing }),
+  boss: () => ({ pos: boss.pos, alive: boss.alive, mesh: bMesh, mat: bMat, height: entry?.table.source === 'hand' ? 3.4 : 2.6 }),
+  clock: () => fight?.clock ?? null,
+  perfectHeavy: () => fight?.stats.perfectHeavy ?? 0,
+  sound: heavy => thud(heavy ? 0.22 : 0.1),
+  toast: (s, c, sec) => toast(s, c, sec),
+  skillTables: () => [SKILLS],
+  onData: () => feelView(),
+});
 const dodge = new DodgeRoll();
 let player!: Unit, boss!: Unit, fx!: EffectSystem, brain!: BossBrain, entry!: BossEntry, table!: BellBeatTable, clock!: BeatClock;
 let fight: BellBeatFight | null = null, lastT = 0;
@@ -456,9 +482,11 @@ function doAttack(heavyBtn: boolean) {
   const prev = fx.preDeal;
   if (mul !== 1) fx.preDeal = (t, a, el, src, crit, tick) => { const v = prev ? prev(t, a, el, src, crit, tick) : a; return src === player && t === boss && !tick ? v * mul : v; };
   try { fx.applySkill(s, player, [boss]); } finally { fx.preDeal = prev; }
-  // 手感：按手感表（缺字段 = 现有值：普攻 40ms / 0、技能 80ms / 0.3）
+  // 手感：套用的 id 有 Castwright hitFeel 段 → 按段执行（顿帧 / 震屏 / 闪白 / 击退 / 反应 / 慢放 / 模糊 / 震动 / 音效，arena/cwarena.ts）；
+  // 否则按兼容视图（缺字段 = 现有值：普攻 40ms / 0、技能 80ms / 0.3）。完美判定 / 完美重击加成照旧（下面），不被 hitFeel 覆盖
   const dir = { x: boss.pos.x - player.pos.x, z: boss.pos.z - player.pos.z };
-  feel.emitRaw(f.hitstopMs / 1000, f.shake, 0.08, dir, heavyBtn ? 'heavy' : 'hit');
+  const cwId = heavyBtn ? P.feelR : P.feelL;
+  if (!(cw.has(cwId) && cw.cast(cwId))) feel.emitRaw(f.hitstopMs / 1000, f.shake, 0.08, dir, heavyBtn ? 'heavy' : 'hit');
   sparks({ x: boss.pos.x, y: 1.4, z: boss.pos.z }, heavyBtn ? 16 : 6, heavyBtn ? 5 : 3, 0.8, heavyBtn ? 0xffb060 : 0xffffff, 0.3, 0.2);
   thud(heavyBtn ? 0.22 : 0.1);
   if (f.knockback > 0) toast(`击退 ${f.knockback} 米（首领不吃击退，和游戏规则一致）`, '#a0a0a0', 0.6);
@@ -510,6 +538,8 @@ function frame(now: number) {
   if (it.faceTo) bMesh.rotation.y = Math.atan2(it.faceTo.x - boss.pos.x, it.faceTo.z - boss.pos.z);
   if (bMat) { bMat.emissive.multiplyScalar(0.85); if (boss.status.isStunned && boss.alive) bMat.emissive.setHex(0x6a5010); }
   for (const g of tele.values()) { const u = g.userData as { dur: number; t: number; grow: THREE.Mesh }; u.t += bdt; u.grow.scale.setScalar(Math.min(1, u.t / u.dur)); }
+  cw.frame(raw, fxRaw);   // Castwright：hitFeel 段 + vfx-three 特效（特效跟子弹时间一起慢）
+  cw.pose(raw);
   for (let i = lives.length - 1; i >= 0; i--) { const L = lives[i]; L.t += fxRaw; L.f(Math.min(1, L.t / L.dur), fxRaw); if (L.t >= L.dur) { scene.remove(L.obj); lives.splice(i, 1); } }   // 特效跟子弹时间一起慢（没有子弹时间 = raw，同原来）
   // 镜头：跟随 + 震屏（HitFeel.shake）+ 方向推（HitFeel.push）
   const sh = feel.shake * 0.35, push = feel.push * 0.35;
@@ -520,7 +550,9 @@ function frame(now: number) {
   // 11-25 战斗特写 A：径向模糊（中心 = 玩家胸口屏幕位置）
   const bk = blurOf(feel.slow, slowCurve);
   let bcx = 0.5, bcy = 0.5; if (bk > 0) { _pj.set(player.pos.x, 1.1, player.pos.z).project(camera); bcx = Math.min(0.85, Math.max(0.15, _pj.x * 0.5 + 0.5)); bcy = Math.min(0.85, Math.max(0.15, _pj.y * 0.5 + 0.5)); }
-  blur.render(bk, bcx, bcy);
+  const ck = cw.blurK();   // Castwright hitFeel 模糊（中心 = 首领）
+  if (ck > bk) { _pj.set(boss.pos.x, 1.6, boss.pos.z).project(camera); bcx = Math.min(0.85, Math.max(0.15, _pj.x * 0.5 + 0.5)); bcy = Math.min(0.85, Math.max(0.15, _pj.y * 0.5 + 0.5)); }
+  blur.render(Math.max(bk, ck), bcx, bcy);
   requestAnimationFrame(frame);
 }
 function resize() { const w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
@@ -592,59 +624,70 @@ function panelFrame(raw: number) {
   $<HTMLDivElement>('hpfill').style.width = `${Math.max(0, hpP * 100)}%`;
 }
 
-// ---------------------------------------------------------------- 技能手感 JSON（拖入 / 选择文件；按 docs/技能编辑器导出格式_草案.md + core/SkillFeel）
-const KNOWN = ['id', 'skillId', 'skill_id', 'hitstopMs', 'hitstunMs', 'hitStopMs', 'hitstop', 'hitStop', 'shake', 'knockback', 'knockbackM', 'hitbox', 'collider', 'vfx', 'vfxKey', 'sfx', 'sfxKey', 'perfectWindowMs', 'perfectWindow', 'beats', 'hitFrames', 'heavy'];
-const FIELD_HELP = '需要：顶层 { "skills": [ … ] }（也接受 skills 对象或直接数组），每条至少有 id；可选 hitstopMs / shake / knockback / hitbox{shape,radius,angleDeg,length,width} / vfx / sfx / perfectWindowMs / beats / heavy';
+// ---------------------------------------------------------------- Castwright 导出包 / 时间轴 / 技能 JSON（拖入 / 选择文件；core/SkillFeel 读取层，docs/Castwright接入说明.md）
+const FIELD_HELP = '需要：Castwright 导出包 bundle.json（format = "castwright.bundle"，formatVersion = 1），或单个时间轴 JSON（tracks，hit 轨 module = "hitFeel" 的片段是打击感段）/ 单个技能 JSON（stats）';
 function loadFeelText(text: string, name: string) {
   const out = $('feel-report');
   let doc: unknown;
   try { doc = JSON.parse(text); } catch (e) { out.innerHTML = `<b class="bad">${name}：不是合法 JSON</b>（${esc((e as Error).message)}）<br>${FIELD_HELP}`; return; }
-  SKILL_FEEL.clear();
+  const d = doc as Record<string, unknown> | null;
+  if (d && typeof d === 'object' && ('format' in d || 'skills' in d || Array.isArray(d))) SKILL_FEEL.clear();   // 整包 / 旧草案：换掉；单个时间轴 / 技能：叠加
   const r = SKILL_FEEL.load(doc);
-  // 逐条看缺什么 / 有什么不认识的字段（不认识的字段只提示，不报错）
-  const list: unknown[] = Array.isArray(doc) ? doc : doc && typeof doc === 'object' ? (Array.isArray((doc as Record<string, unknown>).skills) ? (doc as { skills: unknown[] }).skills : (doc as { skills?: object }).skills && typeof (doc as { skills?: object }).skills === 'object' ? Object.entries((doc as { skills: Record<string, object> }).skills).map(([id, v]) => ({ id, ...v })) : []) : [];
-  const ids: string[] = [], unknown = new Set<string>();
-  for (const e of list) if (e && typeof e === 'object') { const o = e as Record<string, unknown>; const id = o.id ?? o.skillId ?? o.skill_id; if (typeof id === 'string') ids.push(id); for (const k of Object.keys(o)) if (!KNOWN.includes(k)) unknown.add(k); }
+  if (r.ok) cw.loaded(doc, r.kind);
+  const kindName: Record<string, string> = { bundle: '导出包', timeline: '时间轴', ability: '技能', strings: '字符串表', draft: '旧草案（已废弃）' };
+  const ids = r.kind === 'draft' ? draftIds(doc) : SKILL_FEEL.abilityIds();
   const lines: string[] = [];
-  lines.push(`<b class="${r.count ? 'ok' : 'bad'}">${esc(name)}：读到 ${r.count} 条</b>${r.format ? ` · format ${esc(r.format)}` : ''}${r.version !== undefined ? ` · v${r.version}` : ''}`);
-  if (!r.count) lines.push(FIELD_HELP);
+  lines.push(`<b class="${r.ok && r.count ? 'ok' : 'bad'}">${esc(name)}：${kindName[r.kind ?? ''] ?? '不认识'} · ${r.count} 条</b>${r.format ? ` · ${esc(r.format)}` : ''}${r.version !== undefined ? ` v${r.version}` : ''}`);
+  if (!r.ok) lines.push(FIELD_HELP);
   for (const w of r.warnings) lines.push(`<span class="warn">⚠ ${esc(w)}</span>`);
-  if (unknown.size) lines.push(`<span class="warn">不认识的字段（已忽略）：${esc([...unknown].join(', '))}</span>`);
-  // 左 / 右键套用
-  const opts = (cur: string, self: string) => [`<option value="">技能自身（${self}）</option>`, ...ids.map(i => `<option${i === cur ? ' selected' : ''}>${esc(i)}</option>`)].join('');
+  // 左 / 右键套用：Castwright 技能 id（有 hitFeel 段的按段执行打击感）
+  const opts = (cur: string, self: string) => [`<option value="">技能自身（${self}）</option>`, ...ids.map(i => `<option value="${esc(i)}"${i === cur ? ' selected' : ''}>${esc(i)}${SKILL_FEEL.segments(i).length ? `（${SKILL_FEEL.segments(i).length} 段）` : ''}</option>`)].join('');
   if (!ids.includes(P.feelL)) P.feelL = '';
-  // 表里没有 thunderclap：右键默认套第一条「不是普攻 slash、也没写 heavy:false」的记录，方便直接试编辑器导出的别的技能
-  if (!ids.includes(P.feelR)) P.feelR = ids.includes(SK_R.baseId) ? '' : ids.find(i => SKILL_FEEL.get(i)?.heavy !== false && i !== SK_L.baseId) ?? '';
-  $('feel-map').innerHTML = `左键套用 <select id="fl">${opts(P.feelL, SK_L.baseId)}</select> 右键套用 <select id="fr">${opts(P.feelR, SK_R.baseId)}</select>`;
+  // 右键默认套第一个有打击感段的技能（导出包一般没有训练场自己的 thunderclap）
+  if (!ids.includes(P.feelR)) P.feelR = ids.includes(SK_R.baseId) ? '' : ids.find(i => SKILL_FEEL.segments(i).length) ?? ids.find(i => SKILL_FEEL.get(i)?.heavy !== false && i !== SK_L.baseId) ?? '';
+  $('feel-map').innerHTML = `左键套用 <select id="fl">${opts(P.feelL, SK_L.baseId)}</select> 右键套用 <select id="fr">${opts(P.feelR, SK_R.baseId)}</select> <label title="按当前首领钟换算节拍字段（关 = 按原时刻，等同没有节拍字段）"><input type="checkbox" id="cw-beat"${cw.useBeat ? ' checked' : ''}> 节拍字段卡拍</label>`;
   $<HTMLSelectElement>('fl').addEventListener('change', e => { P.feelL = (e.target as HTMLSelectElement).value; feelView(); (e.target as HTMLElement).blur(); });
   $<HTMLSelectElement>('fr').addEventListener('change', e => { P.feelR = (e.target as HTMLSelectElement).value; feelView(); (e.target as HTMLElement).blur(); });
-  if (r.count && !ids.includes(SK_L.baseId) && !ids.includes(SK_R.baseId)) lines.push(`<span class="warn">表里没有训练场技能 id（slash 左键 / thunderclap 右键）：已把右键套到「${esc(P.feelR || '—')}」，可在下面改</span>`);
+  $<HTMLInputElement>('cw-beat').addEventListener('change', e => { cw.useBeat = (e.target as HTMLInputElement).checked; feelView(); (e.target as HTMLElement).blur(); });
   out.innerHTML = lines.join('<br>');
-  try { localStorage.setItem('arena_skillfeel', text); localStorage.setItem('arena_skillfeel_name', name); } catch { /* file:// 某些浏览器不给 */ }
+  if (text.length < 1.5e6) try { localStorage.setItem('arena_skillfeel', text); localStorage.setItem('arena_skillfeel_name', name); } catch { /* file:// 某些浏览器不给 */ }
   feelView();
 }
+/** @deprecated 旧草案（darkrock-skillfeel）的 id 列表 */
+function draftIds(doc: unknown): string[] {
+  const d = doc as { skills?: unknown } | unknown[];
+  const list: unknown[] = Array.isArray(d) ? d : Array.isArray(d?.skills) ? d.skills as unknown[] : d?.skills && typeof d.skills === 'object' ? Object.keys(d.skills).map(id => ({ id })) : [];
+  return list.map(e => (e as { id?: unknown }).id).filter((x): x is string => typeof x === 'string');
+}
 function feelView() {
-  const row = (label: string, f: ResolvedFeel) => {
+  const row = (label: string, sk: ResolvedSkill, id: string, heavyBtn: boolean) => {
+    if (cw.has(id)) {
+      const a = SKILL_FEEL.ability(id), st = a?.stats;
+      const stat = st ? ` · 数值 ${st.damage ? `伤害 ${st.damage.value}${st.damage.unit === 'abs' ? '' : ' ' + st.damage.unit}` : ''}${st.radius !== undefined ? ` 半径 ${st.radius}` : ''}${st.cooldown !== undefined ? ` 冷却 ${st.cooldown}` : ''}` : '';
+      return `<div><b>${label}</b> <span class="json">${esc(SKILL_FEEL.displayName(id) ?? id)}</span>（Castwright hitFeel，判定 / 伤害仍用 ${sk.baseId}${stat}）${cw.describe(id)}</div>`;
+    }
+    const f = feelOf(sk, heavyBtn);
     const v = (k: keyof ResolvedFeel['from'], s: string) => `<span class="${f.from[k] === 'json' ? 'json' : 'fb'}">${s}</span>`;
     const hb = f.hitbox;
-    return `<div><b>${label}</b> ${esc(f.id)}：${v('hitstopMs', `顿帧 ${f.hitstopMs}ms`)} · ${v('shake', `震屏 ${f.shake}`)} · ${v('knockback', `击退 ${f.knockback}m`)} · ${v('hitbox', `范围 ${hb.shape}${hb.radius !== undefined ? ' r' + hb.radius : ''}${hb.angleDeg !== undefined ? ' ' + hb.angleDeg + '°' : ''}${hb.length !== undefined ? ' L' + hb.length : ''}`)} · ${v('perfectWindowMs', `窗口 ${f.perfectWindowMs ?? '按难度'}`)} · ${v('heavy', f.heavy ? '算重击' : '不算重击')}${f.vfx ? ` · vfx ${esc(f.vfx)}` : ''}${f.sfx ? ` · sfx ${esc(f.sfx)}` : ''}${f.beats.length ? ` · beats ${f.beats.join('/')}ms（只显示）` : ''}</div>`;
+    return `<div><b>${label}</b> ${esc(f.id)}：${v('hitstopMs', `顿帧 ${f.hitstopMs}ms`)} · ${v('shake', `震屏 ${f.shake}`)} · ${v('knockback', `击退 ${f.knockback}m`)} · 范围 ${hb.shape}${hb.radius !== undefined ? ' r' + hb.radius : ''} · ${v('heavy', f.heavy ? '算重击' : '不算重击')}</div>`;
   };
-  $('feel-view').innerHTML = row('左键', feelOf(SK_L, false)) + row('右键', feelOf(SK_R, true)) + `<div class="legend"><span class="json">金色 = 来自 JSON</span> · <span class="fb">灰色 = 回退现有值</span></div>`;
+  const warns = cw.warns.length ? `<div class="warn">${cw.warns.slice(-4).map(esc).join('<br>')}</div>` : '';
+  const fired = cw.fired.length ? `<div class="legend">最近触发：${cw.fired.slice(-3).map(f => `段 ${f.seg + 1}［${f.hooks.filter((h, i, a) => a.indexOf(h) === i).map(h => h.slice(2)).join(' ')}］${f.beat ? ' ' + f.beat : ''}${f.perfect ? ' ✦完美×' + BELL_RULES.perfectShakeMul : ''}`).join(' / ')}</div>` : '';
+  $('feel-view').innerHTML = row('左键', SK_L, P.feelL, false) + row('右键', SK_R, P.feelR, true) + fired + warns + `<div class="legend"><span class="json">金色 = 来自 Castwright</span> · <span class="fb">灰色 = 游戏现有值</span>${cw.status !== 'off' ? ` · serve ${cw.status}` : ''}</div>`;
 }
 const esc = (s: string) => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('drag'); });
 addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('drag'); });
 addEventListener('drop', e => { e.preventDefault(); document.body.classList.remove('drag'); const f = e.dataTransfer?.files?.[0]; if (f) f.text().then(t => loadFeelText(t, f.name)); else { const t = e.dataTransfer?.getData('text'); if (t) loadFeelText(t, '拖入文本'); } });
 $<HTMLInputElement>('feel-file').addEventListener('change', e => { const f = (e.target as HTMLInputElement).files?.[0]; if (f) f.text().then(t => loadFeelText(t, f.name)); });
-$('feel-clear').addEventListener('click', () => { SKILL_FEEL.clear(); P.feelL = P.feelR = ''; $('feel-report').textContent = '已清空：全部回退现有值'; $('feel-map').innerHTML = ''; try { localStorage.removeItem('arena_skillfeel'); } catch { /* */ } feelView(); });
-$('feel-sample').addEventListener('click', () => loadFeelText(JSON.stringify({ format: 'darkrock-skillfeel', version: 1, skills: [
-  { id: 'slash', hitstopMs: 55, shake: 0.08, hitbox: { shape: 'cone', radius: 3, angleDeg: 100 } },
-  { id: 'thunderclap', hitstopMs: 110, shake: 0.45, knockback: 2.5, hitbox: { shape: 'circle', radius: 6 }, perfectWindowMs: 220, beats: [180] },
-] }), '草案示例'));
+$('feel-clear').addEventListener('click', () => { SKILL_FEEL.clear(); cw.runner.stopAll(); P.feelL = P.feelR = ''; $('feel-report').textContent = '已清空：全部回退游戏现有值'; $('feel-map').innerHTML = ''; try { localStorage.removeItem('arena_skillfeel'); } catch { /* */ } feelView(); });
+$('feel-sample').addEventListener('click', () => loadFeelText(__CW_SELFTEST__, '自检数据（三连斩 / 旋风斩，arena/cw_selftest）'));
 
 // ---------------------------------------------------------------- 启动
 resize();
 startFight();
 try { const t = localStorage.getItem('arena_skillfeel'); if (t) loadFeelText(t, `${localStorage.getItem('arena_skillfeel_name') ?? '上次'}（自动恢复）`); else feelView(); } catch { feelView(); }
-(window as unknown as { __arena: unknown }).__arena = { P, BELL, BELL_RULES, get fight() { return fight; }, get boss() { return boss; }, get player() { return player; }, get clock() { return clock; }, start: startFight, loadFeel: (j: unknown, n = 'console') => loadFeelText(typeof j === 'string' ? j : JSON.stringify(j), n), roll: doRoll, attack: doAttack, burst: doBurst, BOSSES: BOSSES.map(b => b.key), feel, BELL_CAM, get burstCam() { return burstCam; }, set pause(v: boolean) { paused = v; }, get pause() { return paused; } };
+(window as unknown as { __arena: unknown }).__arena = { P, BELL, BELL_RULES, get fight() { return fight; }, get boss() { return boss; }, get player() { return player; }, get clock() { return clock; }, start: startFight, loadFeel: (j: unknown, n = 'console') => loadFeelText(typeof j === 'string' ? j : JSON.stringify(j), n), roll: doRoll, attack: doAttack, burst: doBurst, BOSSES: BOSSES.map(b => b.key), feel, BELL_CAM, get burstCam() { return burstCam; }, set pause(v: boolean) { paused = v; }, get pause() { return paused; }, cw, table: SKILL_FEEL, feelView };
+if (Q.get('cw') === '1') { const loc = (u: string | null, d: string) => (u && /^(ws|http):\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/.test(u) ? u : d); cw.connect(loc(Q.get('cwws'), 'ws://127.0.0.1:47615'), loc(Q.get('cwhttp'), 'http://127.0.0.1:47616')); }
+setInterval(() => { if (cw.fired.length) feelView(); }, 500);
 requestAnimationFrame(frame);
