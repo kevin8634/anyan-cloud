@@ -82,6 +82,14 @@ export function beatTimes(segs: CwSegment[], clock: BeatClock | null, castAlign:
   return { times, stretch, anchorSec };
 }
 
+/** 时间轴特效要顺延多少秒才与卡拍后的第一段命中对齐（没卡拍 / 提前了 = 0；特效播放器只能整体顺延，逐段吸附的后续段以打击感为准） */
+export function vfxDelay(c: FeelCast): number {
+  const p = c.segs.find(x => x.seg.beat && x.seg.beat.align !== 'none') ?? null;
+  if (!p) return 0;
+  if (c.stretch !== 1) return 0;   // stretch：时间轴整体伸缩，特效播放器不支持变速，只对齐起点
+  return Math.max(0, p.at - p.seg.time);
+}
+
 export class CwFeelRunner {
   casts: FeelCast[] = [];
   private seq = 0;

@@ -9,7 +9,7 @@
 //     导出 vfx.hitFeel 段的 beat / vfx.beats.abilities 汇总。缺省 = 不卡拍；不认识的取值按缺省。
 //   - 兼容旧拖入：单个时间轴 JSON（timelines/<id>.json）、单个技能 JSON（abilities/<id>.json）、字符串表（strings/<语言>.json）。
 //   - 已废弃：11-25 的草案格式（docs/技能编辑器导出格式_草案.md，"darkrock-skillfeel"）只为旧文件保留读取，读到会警告，新数据不要再用。
-// 开关：?off=skillfeel（或 ?off=bellbeat）→ get / resolve 不给外部数据，全部回退现有值（= 原行为）。
+// 开关：?off=skillfeel（或 ?off=bellbeat）→ get / resolve 不给外部数据，全部回退现有值（= 原行为）；?off=cwfeel → 只关打击感执行（见 CWFEEL）。
 import { FEEL_TABLE } from './HitFeel';
 import { BELL } from './BellBeat';
 import type { ResolvedSkill, Shape, SkillDef, SlotId } from './types';
@@ -76,6 +76,20 @@ export interface ResolvedFeel {
   from: Partial<Record<keyof Omit<SkillFeelEntry, 'id'>, 'json' | 'fallback'>>;
 }
 export interface LoadReport { ok: boolean; count: number; warnings: string[]; format?: string; version?: number; kind?: 'bundle' | 'timeline' | 'ability' | 'strings' | 'draft' }
+
+// ---------------------------------------------------------------- 开关 ?off=cwfeel
+/**
+ * ?off=cwfeel（网址 ?off= / localStorage darkrock_cine_off / 命令行环境变量 BELL_OFF 里含 cwfeel）：不执行 Castwright 打击感——
+ * 分段执行器（core/CwFeel.ts）不跑，get() 也不退化给顿帧 / 震屏；数值 / 名字 / 特效 / 节拍判定标记照旧。
+ */
+export const CWFEEL = { on: true };
+{
+  let off = '';
+  try { off += typeof location !== 'undefined' ? new URLSearchParams(location.search).get('off') ?? '' : ''; } catch { /* 无 location */ }
+  try { off += ',' + (typeof localStorage !== 'undefined' ? localStorage.getItem('darkrock_cine_off') ?? '' : ''); } catch { /* 无 localStorage */ }
+  off += ',' + ((globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.BELL_OFF ?? '');
+  if (off.split(',').map(x => x.trim().toLowerCase()).includes('cwfeel')) CWFEEL.on = false;
+}
 
 // ---------------------------------------------------------------- 小工具
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -336,7 +350,7 @@ export class SkillFeelTable {
     const e: SkillFeelEntry = { id };
     const judged = segs.filter(s => s.beat);
     if (judged.length) e.heavy = judged.some(s => s.beat!.judge);
-    if (!this.executor && segs.length) { const f = segs[0].feel; e.hitstopMs = Math.round(f.hitStop.attacker * 1000); e.shake = shakeToGame(f.shake.amp * f.intensity); }
+    if (!this.executor && CWFEEL.on && segs.length) { const f = segs[0].feel; e.hitstopMs = Math.round(f.hitStop.attacker * 1000); e.shake = shakeToGame(f.shake.amp * f.intensity); }
     return e;
   }
 

@@ -2509,7 +2509,7 @@ async function boot() {
   cwInit({ scene, camera, skillTables: () => Object.values(CLASSES).map(c => c.skills),
     player: () => (player ? { pos: player.pos, yaw: player.rig.root.rotation.y } : null),
     enemiesNear: (p, r) => enemies.filter(e => e.alive && e.z === zone && Math.hypot(e.pos.x - p.x, e.pos.z - p.z) <= r).slice(0, 8).map(e => ({ pos: e.pos, h: 1.2 })),
-    shake: a => feel.kick(a), hitStop: (d, k) => { if (feel.settings.hitStop && d > feel.stop) { feel.stop = d; feel.stopScale = k; } }, refresh: () => { if (player) syncCharacter(); } });
+    shake: a => feel.kick(a), hitStop: (d, k) => { if (feel.settings.hitStop && d > feel.stop) { feel.stop = d; feel.stopScale = k; } }, refresh: () => { if (player) syncCharacter(); }, ctx: C });
 }
 loop();
 boot();

@@ -1,6 +1,6 @@
 // Castwright 读取层 + 打击感执行器自检：npm run cwfeel（只用 src/core；测试数据 arena/cw_selftest，导出用 arena/cw_mock_serve.mjs）
 import { SkillFeelTable, overlayStats } from './core/SkillFeel';
-import { CwFeelRunner, HOOK_NAMES, beatTimes } from './core/CwFeel';
+import { CwFeelRunner, HOOK_NAMES, beatTimes, vfxDelay } from './core/CwFeel';
 import { BELL } from './core/BellBeat';
 import type { SkillDef } from './core/types';
 // 没装 @types/node（同 simBellParity）：只声明用到的几个
@@ -95,6 +95,9 @@ const EX = 'arena/cw_selftest/spec_examples/';   // 规格附带 examples/ 原�
   let cue = 0; const R4 = new CwFeelRunner(t, { onBeatCue: e => { if (e.judge && e.segment === 2) cue++; } }, { getBeatClock: () => ({ bpm: 120, phase: 0, beat: 0, timeSec: 0 }), warn: () => {} });
   R4.cast('triple_slash', {}); for (let i = 0; i < 200; i++) R4.update(1 / 60);
   ok(cue === 1, '判定点到达回调 onBeatCue 一次');
+  const R5 = new CwFeelRunner(t, {}, { getBeatClock: () => ({ bpm: 120, phase: 0.25, beat: 0, timeSec: 0 }), warn: () => {} });
+  const c5 = R5.cast('triple_slash', {})!;
+  ok(Math.abs(vfxDelay(c5) - 0.325) < 1e-9, `卡拍后时间轴特效顺延 ${vfxDelay(c5).toFixed(3)}s 对齐第一段（0.3→0.625）`);
 }
 console.log(`\n${n - fail}/${n} ${fail ? '有失败' : '全部通过'}`);
 if (fail) process.exit(1);
