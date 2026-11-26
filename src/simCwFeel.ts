@@ -1,7 +1,7 @@
 // Castwright 读取层 + 打击感执行器自检：npm run cwfeel（只用 src/core；测试数据 arena/cw_selftest，导出用 arena/cw_mock_serve.mjs）
-import { SkillFeelTable, overlayStats } from './core/SkillFeel';
+import { CWTOL, SkillFeelTable, TOLERANCE_MUL, judgeWindowOf, overlayStats } from './core/SkillFeel';
 import { CwFeelRunner, HOOK_NAMES, beatTimes, vfxDelay } from './core/CwFeel';
-import { BELL } from './core/BellBeat';
+import { BELL, BeatClock, BellBeatFight, bellClearAll, windowFor } from './core/BellBeat';
 import type { SkillDef } from './core/types';
 // 没装 @types/node（同 simBellParity）：只声明用到的几个
 declare const require: (m: string) => any;   // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -98,6 +98,34 @@ const EX = 'arena/cw_selftest/spec_examples/';   // 规格附带 examples/ 原�
   const R5 = new CwFeelRunner(t, {}, { getBeatClock: () => ({ bpm: 120, phase: 0.25, beat: 0, timeSec: 0 }), warn: () => {} });
   const c5 = R5.cast('triple_slash', {})!;
   ok(Math.abs(vfxDelay(c5) - 0.325) < 1e-9, `卡拍后时间轴特效顺延 ${vfxDelay(c5).toFixed(3)}s 对齐第一段（0.3→0.625）`);
+}
+// 6 合并后（11-26）：节拍 tolerance → 判定窗口（只认 judge 段，?off=cwtol 关）；judge 段 = 重击类判定（近战软拍上 = 空拍）
+{
+  const tol0 = CWTOL.on; ok(CWTOL.on === !/(^|,)\s*cwtol\s*(,|$)/i.test(String((globalThis as { process?: { env?: Record<string, string> } }).process?.env?.BELL_OFF ?? '')), `命令行 BELL_OFF 含 cwtol ↔ CWTOL.on=${CWTOL.on}`); CWTOL.on = true;   // 以下按开着测
+  const withTol = (tol: string | undefined, seg = 2) => { const b = JSON.parse(JSON.stringify(bundle)); const s = b.vfx.hitFeel.abilities.triple_slash; for (const x of s) if (x.beat) delete x.beat.tolerance; if (tol) s[seg].beat.tolerance = tol; const t = new SkillFeelTable(); t.executor = true; t.load(b); return t; };
+  const sk = { baseId: 'triple_slash', slot: 'skill1', shape: 'single', stats: { damage: 10, cooldown: 1, range: 3, radius: 0, castTime: 0, cost: 0, projectileCount: 1 }, effects: [] } as never;
+  const muls = (['tight', 'normal', 'loose'] as const).map(x => withTol(x).resolve(sk).windowMul);
+  ok(muls.join() === '0.75,1,1.25' && TOLERANCE_MUL.tight === 0.75 && TOLERANCE_MUL.loose === 1.25, `judge 段 tolerance tight / normal / loose → 窗口 ×${muls.join(' / ×')}`);
+  ok([300, 200].map(w => judgeWindowOf(withTol('tight').resolve(sk), w)).join() === '225,150' && [300, 200].map(w => judgeWindowOf(withTol('loose').resolve(sk), w)).join() === '375,250', '难度窗口 300 / 200ms：tight 225 / 150、loose 375 / 250');
+  ok(judgeWindowOf(withTol('normal').resolve(sk), 300) === undefined && judgeWindowOf(withTol(undefined).resolve(sk), 300) === undefined, 'normal / 没写 tolerance → 不改窗口（undefined，与合并前一致）');
+  ok(withTol('tight', 0).resolve(sk).windowMul === 1, '非判定段（第 1 段）写 tight 不影响窗口（只认 judge 段）');
+  const tw = new SkillFeelTable(); tw.executor = true; tw.load(bundle);
+  ok(tw.resolve({ ...(sk as object), baseId: 'whirlwind' } as never).windowMul === 1, '没有节拍字段的技能 ×1');
+  CWTOL.on = false; ok(withTol('tight').resolve(sk).windowMul === 1 && withTol('tight').resolve(sk).heavy === true, '?off=cwtol → ×1，judge 段照旧送完美判定'); CWTOL.on = true;
+  // 判定：tight 窗口在普通难度下 ±112.5ms，loose ±187.5ms；近战软拍上的重击（= Castwright judge 段命中）是空拍
+  BELL.on = BELL.judge = true; bellClearAll();
+  const c = new BeatClock({ key: 't', name: 't', source: 'hand', phases: [{ bpm: 60 }] });
+  const F = new BellBeatFight({ key: 't', clock: c, unit: {} as never, diff: 'normal', quant: { n: 0, maxStretchErr: 0, maxWaitRatio: 0, maxImpactErrMs: 0, unaligned: 0 }, engagedAt: 0 });
+  for (let i = 1; i <= 6; i++) c.addCue(i);
+  const base = windowFor('normal'), wT = judgeWindowOf(withTol('tight').resolve(sk), base)!, wL = judgeWindowOf(withTol('loose').resolve(sk), base)!;
+  const d = (base / 2 + wT / 2) / 2000;   // 落在 tight 半宽之外、normal 半宽之内
+  c.t = 1 + d; const rT = F.judge('heavy', wT)!; c.t = 2 + d; const rN = F.judge('heavy')!; c.t = 3 + (base / 2 + wL / 2) / 2000; const rL = F.judge('heavy', wL)!;
+  ok(!rT.perfect && rN.perfect && rL.perfect && rT.windowMs === wT, `离拍 ${(d * 1000).toFixed(1)}ms：tight（±${wT / 2}）落拍、normal（±${base / 2}）完美；loose 离拍 ${((base / 2 + wL / 2) / 2).toFixed(1)}ms 仍完美（±${wL / 2}）`);
+  const ms0 = [BELL.cueonly, BELL.melee, BELL.meleesoft]; BELL.cueonly = BELL.melee = BELL.meleesoft = true;
+  c.reset(); c.addCue(2, true); c.addCue(4);
+  c.t = 2; const soft = F.judge('heavy', wL)!; c.t = 4; const mech = F.judge('heavy', wT)!; c.t = 2.002; const dodge = F.judge('dodge')!;
+  ok(!!soft.empty && !soft.perfect && mech.perfect && !mech.soft && dodge.perfect && !!dodge.soft, `judge 段 = 重击类：近战软拍上空拍（不判定、不加伤，loose 也一样）、机制拍上按 tolerance 窗口判定；翻滚仍可判软拍`);
+  [BELL.cueonly, BELL.melee, BELL.meleesoft] = ms0; bellClearAll(); CWTOL.on = tol0;
 }
 console.log(`\n${n - fail}/${n} ${fail ? '有失败' : '全部通过'}`);
 if (fail) process.exit(1);

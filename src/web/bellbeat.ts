@@ -10,7 +10,7 @@
 import * as THREE from 'three';
 import type { Ctx, Enemy } from './main';
 import { BELL, BELL_RULES, BeatClock, BellBeatFight, BellListener, BellSource, BellTone, BeatTick, JudgeResult, bellActive, bellFlagsFromOff, bellOn, cueLeadBeats, setBellPhaseHook } from '../core/BellBeat';
-import { SKILL_FEEL } from '../core/SkillFeel';
+import { SKILL_FEEL, judgeWindowOf } from '../core/SkillFeel';
 import { FEEL_TABLE, slowCurve } from '../core/HitFeel';
 import { BELL_CAM, bellBouncePose, blurOf, camWeight } from '../core/BellCam';
 import type { ResolvedSkill } from '../core/types';
@@ -383,6 +383,8 @@ export function bellOnDodge() { if (BELL.on && fight) fight.judge('dodge'); }
  * 技能命中结算后（casting.ts applyHits）：
  *  1) 外部技能手感表有这个技能 → 按表给顿帧 / 震屏（缺字段回退现有值）；
  *  2) 重击（技能 1~4 / 大招，表里可用 heavy 改）命中首领 → 送完美判定（窗口可被表里 perfectWindowMs 覆盖）。
+ *     11-26 Castwright：有 judge 段的技能 = 重击类判定（近战软拍开着时只对机制拍判定，软拍上 = 空拍）；
+ *     judge 段 beat.tolerance 乘难度窗口（tight ×0.75 / normal ×1 / loose ×1.25，?off=cwtol 关）。
  */
 export function bellOnHit(s: ResolvedSkill, hits: Enemy[], dir?: { x: number; z: number }) {
   if (!BELL.on) return;
@@ -394,7 +396,7 @@ export function bellOnHit(s: ResolvedSkill, hits: Enemy[], dir?: { x: number; z:
   if (!fight || !hits.some(h => h.isBoss || (h as unknown) === fight!.src.unit)) return;
   const f = SKILL_FEEL.resolve(s);
   if (!f.heavy) return;
-  fight.judge('heavy', f.perfectWindowMs ?? undefined);
+  fight.judge('heavy', judgeWindowOf(f, fight.windowMs));
 }
 
 /**
@@ -405,7 +407,7 @@ export function bellHeavyScope<T>(s: ResolvedSkill, targets: Enemy[], run: () =>
   if (!BELL.on || !fight || !bellOn('heavy') || !targets.some(h => h.isBoss || (h as unknown) === fight!.src.unit)) return run();
   const f = SKILL_FEEL.resolve(s);
   if (!f.heavy) return run();
-  const mul = fight.heavyDamageMul(f.perfectWindowMs ?? undefined);
+  const mul = fight.heavyDamageMul(judgeWindowOf(f, fight.windowMs));   // 同 bellOnHit 的窗口（含 Castwright tolerance）
   if (mul === 1) return run();
   const fxs = CX.fx, prev = fxs.preDeal, P = CX.player, boss = fight.src.unit;
   fxs.preDeal = (t, amt, el, src, crit, tick) => {

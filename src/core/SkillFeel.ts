@@ -9,7 +9,8 @@
 //     导出 vfx.hitFeel 段的 beat / vfx.beats.abilities 汇总。缺省 = 不卡拍；不认识的取值按缺省。
 //   - 兼容旧拖入：单个时间轴 JSON（timelines/<id>.json）、单个技能 JSON（abilities/<id>.json）、字符串表（strings/<语言>.json）。
 //   - 已废弃：11-25 的草案格式（docs/技能编辑器导出格式_草案.md，"darkrock-skillfeel"）只为旧文件保留读取，读到会警告，新数据不要再用。
-// 开关：?off=skillfeel（或 ?off=bellbeat）→ get / resolve 不给外部数据，全部回退现有值（= 原行为）；?off=cwfeel → 只关打击感执行（见 CWFEEL）。
+// 开关：?off=skillfeel（或 ?off=bellbeat）→ get / resolve 不给外部数据，全部回退现有值（= 原行为）；?off=cwfeel → 只关打击感执行（见 CWFEEL）；
+//       ?off=cwtol → 节拍 tolerance 不改判定窗口（见 CWTOL / TOLERANCE_MUL）。
 import { FEEL_TABLE } from './HitFeel';
 import { BELL } from './BellBeat';
 import type { ResolvedSkill, Shape, SkillDef, SlotId } from './types';
@@ -63,8 +64,13 @@ export interface SkillFeelEntry {
   hitbox?: SkillHitbox;
   /** @deprecated 草案字段 */ vfx?: string;
   /** @deprecated 草案字段（音效改由 hitFeel.sound） */ sfx?: string;
-  /** @deprecated 草案字段（规格不定窗口；节拍 tolerance 只是提示，见 toleranceOf） */
+  /** @deprecated 草案字段（规格不定窗口；Castwright 用节拍 tolerance 乘难度窗口，见 windowMul） */
   perfectWindowMs?: number;
+  /**
+   * 11-26 合并后：判定窗口倍率 = 技能第一个 judge 段的 beat.tolerance（tight ×0.75 / normal ×1 / loose ×1.25，TOLERANCE_MUL），
+   * 乘在难度窗口（或训练场滑条覆盖值）上；只看 judge 段（非判定段的 tolerance 不管）；没有 judge 段 / ?off=cwtol → 不给（×1）
+   */
+  windowMul?: number;
   /** @deprecated 草案字段（节拍改由 params.beat） */
   beats?: number[];
   /** 是否送完美判定：Castwright 数据里有带 beat.judge 的段 → judge 为准；没有 beat 字段 → 不给（按槽位回退） */
@@ -73,6 +79,8 @@ export interface SkillFeelEntry {
 export interface ResolvedFeel {
   id: string; hitstopMs: number; shake: number; knockback: number; hitbox: SkillHitbox; vfx: string | null; sfx: string | null;
   perfectWindowMs: number | null; beats: number[]; heavy: boolean;
+  /** 判定窗口倍率（1 = 不变；见 SkillFeelEntry.windowMul） */
+  windowMul: number;
   from: Partial<Record<keyof Omit<SkillFeelEntry, 'id'>, 'json' | 'fallback'>>;
 }
 export interface LoadReport { ok: boolean; count: number; warnings: string[]; format?: string; version?: number; kind?: 'bundle' | 'timeline' | 'ability' | 'strings' | 'draft' }
@@ -83,12 +91,28 @@ export interface LoadReport { ok: boolean; count: number; warnings: string[]; fo
  * 分段执行器（core/CwFeel.ts）不跑，get() 也不退化给顿帧 / 震屏；数值 / 名字 / 特效 / 节拍判定标记照旧。
  */
 export const CWFEEL = { on: true };
+/**
+ * 11-26 ?off=cwtol（同上三处）：Castwright 节拍字段 tolerance 不驱动判定窗口（judge 段照旧送完美判定，窗口 = 难度窗口，= 合并前行为）。
+ * 开着时：技能第一个 judge 段的 tolerance → 窗口 × TOLERANCE_MUL（只对有 Castwright judge 段的技能；其它技能 / 翻滚 / 无数据不变）。
+ */
+export const CWTOL = { on: true };
+export const TOLERANCE_MUL: Record<CwBeat['tolerance'], number> = { tight: 0.75, normal: 1, loose: 1.25 };
 {
   let off = '';
   try { off += typeof location !== 'undefined' ? new URLSearchParams(location.search).get('off') ?? '' : ''; } catch { /* 无 location */ }
   try { off += ',' + (typeof localStorage !== 'undefined' ? localStorage.getItem('darkrock_cine_off') ?? '' : ''); } catch { /* 无 localStorage */ }
   off += ',' + ((globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.BELL_OFF ?? '');
-  if (off.split(',').map(x => x.trim().toLowerCase()).includes('cwfeel')) CWFEEL.on = false;
+  const offs = off.split(',').map(x => x.trim().toLowerCase());
+  if (offs.includes('cwfeel')) CWFEEL.on = false;
+  if (offs.includes('cwtol')) CWTOL.on = false;
+}
+/**
+ * 送完美判定用的窗口（毫秒）：草案 perfectWindowMs > tolerance 倍率 × baseMs（难度窗口 / 训练场覆盖值）。
+ * 返回 undefined = 不改（fight.judge / heavyDamageMul 用自己的难度窗口，与合并前逐字节一致）。
+ */
+export function judgeWindowOf(f: Pick<ResolvedFeel, 'perfectWindowMs' | 'windowMul'>, baseMs: number): number | undefined {
+  if (f.perfectWindowMs !== null && f.perfectWindowMs !== undefined) return f.perfectWindowMs;
+  return f.windowMul !== 1 ? Math.round(baseMs * f.windowMul) : undefined;
 }
 
 // ---------------------------------------------------------------- 小工具
@@ -350,6 +374,9 @@ export class SkillFeelTable {
     const e: SkillFeelEntry = { id };
     const judged = segs.filter(s => s.beat);
     if (judged.length) e.heavy = judged.some(s => s.beat!.judge);
+    // 11-26 tolerance → 判定窗口倍率：只认 judge 段（按命中时刻第一个；多个 judge 段 tolerance 不同时以第一个为准）
+    const jt = segs.find(s => s.beat?.judge)?.beat!.tolerance;
+    if (jt && CWTOL.on) e.windowMul = TOLERANCE_MUL[jt] ?? 1;
     if (!this.executor && CWFEEL.on && segs.length) { const f = segs[0].feel; e.hitstopMs = Math.round(f.hitStop.attacker * 1000); e.shake = shakeToGame(f.shake.amp * f.intensity); }
     return e;
   }
@@ -368,7 +395,7 @@ export class SkillFeelTable {
       id: skill.baseId,
       hitstopMs: pick('hitstopMs', fb.hitstopMs)!, shake: pick('shake', fb.shake)!, knockback: pick('knockback', fb.knockback)!,
       hitbox: pick('hitbox', fb.hitbox)!, vfx: pick('vfx', null), sfx: pick('sfx', null),
-      perfectWindowMs: pick('perfectWindowMs', null), beats: pick('beats', [])!, heavy: pick('heavy', fb.heavy)!, from,
+      perfectWindowMs: pick('perfectWindowMs', null), beats: pick('beats', [])!, heavy: pick('heavy', fb.heavy)!, windowMul: pick('windowMul', 1)!, from,
     };
   }
 

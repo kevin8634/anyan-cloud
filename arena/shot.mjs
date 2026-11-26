@@ -2,6 +2,7 @@
 //   node arena/shot.mjs [--boss=铸钟巨像] → dist/arena/shot_cue.png（判定拍前 1~2 拍：金环收缩中、时间轴判定拍亮起）
 //   11-25 第三轮：只判定出招拍（空拍不判定），自动打法改为对着判定拍（nearestCue）出手
 //   11-26 近战软拍：时间轴软拍钟铃 / 软拍重击不加伤 / 勾选框关掉后消失
+//   11-26 合并后：Castwright 判定段 tolerance 乘判定窗口（tight / loose / 勾选框关）
 import { chromium } from 'playwright-core';
 import { resolve } from 'path';
 import { pathToFileURL } from 'url';
@@ -79,6 +80,13 @@ const soft = await page.evaluate(() => new Promise(done => { const A = window.__
     setTimeout(poll, 50); };
   poll(); }));
 console.log('近战软拍：', JSON.stringify(soft), soft.softMarks > 0 && soft.heavyMulOnSoft === 1 && soft.afterOff === 0 ? 'OK' : '未通过');
+// 11-26 合并后 Castwright tolerance（?off=cwtol）：三连斩判定段改 tight / loose → 面板判定窗口 ×0.75 / ×1.25；取消「tolerance 乘窗口」→ 回到难度窗口
+const tol = await page.evaluate(() => { const A = window.__arena; document.getElementById('feel-sample').click(); A.start();
+  const base = A.fight?.windowMs ?? A.P.winMs ?? (A.P.diff === 'normal' ? 300 : 200), src = JSON.stringify(A.table.bundle), out = { base };
+  for (const t of ['tight', 'loose']) { const b = JSON.parse(src); for (const s of b.vfx.hitFeel.abilities.triple_slash) if (s.beat?.judge) s.beat.tolerance = t; A.loadFeel(b, `tol-${t}`); A.P.feelR = 'triple_slash'; A.feelView(); out[t] = (document.getElementById('feel-view').innerText.match(/判定窗口 (\d+)ms/) ?? [])[1]; }
+  document.getElementById('cw-tol').click(); out.off = (document.getElementById('feel-view').innerText.match(/判定窗口 (\d+)ms/) ?? [])[1]; document.getElementById('cw-tol')?.click();
+  document.getElementById('feel-sample').click(); return out; });
+console.log('Castwright tolerance：', JSON.stringify(tol), +tol.tight === Math.round(tol.base * 0.75) && +tol.loose === Math.round(tol.base * 1.25) && +tol.off === tol.base ? 'OK' : '未通过');
 // 44 条首领逐个切换，各跑 0.3 秒，确认不报错
 const all = await page.evaluate(() => new Promise(done => { const A = window.__arena, ks = A.BOSSES.slice(); const go = () => { const k = ks.shift(); if (!k) return done('ok'); A.P.bossKey = k; A.start(); A.attack(false); setTimeout(go, 300); }; go(); }));
 console.log('44 首领切换：', all);

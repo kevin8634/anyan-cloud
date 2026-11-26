@@ -14,7 +14,7 @@ import { CombatUnit, CombatWorld, EffectSystem, Faction, Pos, StatusSet } from '
 import { DodgeRoll } from '../src/core/Dodge';
 import { FEEL_TABLE, HitFeel, slowCurve } from '../src/core/HitFeel';
 import { BELL_CAM, bellBouncePose, blurOf, camWeight } from '../src/core/BellCam';   // 11-25 战斗特写（同游戏数值 / 曲线）
-import { SKILL_FEEL, ResolvedFeel } from '../src/core/SkillFeel';
+import { CWTOL, SKILL_FEEL, ResolvedFeel, judgeWindowOf } from '../src/core/SkillFeel';
 import { cwArena } from './cwarena';
 declare const __CW_SELFTEST__: string;   // arena/build.mjs 内嵌的自检导出包（arena/cw_selftest）
 import type { Element, ResolvedSkill, SkillDef } from '../src/core/types';
@@ -498,7 +498,7 @@ function doAttack(heavyBtn: boolean) {
   if (!boss.alive || !inHitbox(f, boss.pos, bossR)) { thud(0.04); return; }
   const s: ResolvedSkill = { ...sk, stats: { ...sk.stats, damage: sk.stats.damage * dmgScale } };
   // 完美重击伤害 +perfectHeavyDmg：同 web/bellbeat.ts bellHeavyScope（结算前无副作用预判，结算期间临时串 preDeal）
-  const win = f.perfectWindowMs ?? undefined;
+  const win = fight && f.heavy ? judgeWindowOf(f, fight.windowMs) : f.perfectWindowMs ?? undefined;   // 11-26 Castwright judge 段 tolerance 乘窗口（?off=cwtol 关）
   const mul = fight && f.heavy ? fight.heavyDamageMul(win) : 1;
   const prev = fx.preDeal;
   if (mul !== 1) fx.preDeal = (t, a, el, src, crit, tick) => { const v = prev ? prev(t, a, el, src, crit, tick) : a; return src === player && t === boss && !tick ? v * mul : v; };
@@ -671,10 +671,11 @@ function loadFeelText(text: string, name: string) {
   if (!ids.includes(P.feelL)) P.feelL = '';
   // 右键默认套第一个有打击感段的技能（导出包一般没有训练场自己的 thunderclap）
   if (!ids.includes(P.feelR)) P.feelR = ids.includes(SK_R.baseId) ? '' : ids.find(i => SKILL_FEEL.segments(i).length) ?? ids.find(i => SKILL_FEEL.get(i)?.heavy !== false && i !== SK_L.baseId) ?? '';
-  $('feel-map').innerHTML = `左键套用 <select id="fl">${opts(P.feelL, SK_L.baseId)}</select> 右键套用 <select id="fr">${opts(P.feelR, SK_R.baseId)}</select> <label title="按当前首领钟换算节拍字段（关 = 按原时刻，等同没有节拍字段）"><input type="checkbox" id="cw-beat"${cw.useBeat ? ' checked' : ''}> 节拍字段卡拍</label>`;
+  $('feel-map').innerHTML = `左键套用 <select id="fl">${opts(P.feelL, SK_L.baseId)}</select> 右键套用 <select id="fr">${opts(P.feelR, SK_R.baseId)}</select> <label title="按当前首领钟换算节拍字段（关 = 按原时刻，等同没有节拍字段）"><input type="checkbox" id="cw-beat"${cw.useBeat ? ' checked' : ''}> 节拍字段卡拍</label> <label title="同游戏 ?off=cwtol：judge 段 tolerance 乘判定窗口（tight ×0.75 / normal ×1 / loose ×1.25）"><input type="checkbox" id="cw-tol"${CWTOL.on ? ' checked' : ''}> tolerance 乘窗口</label>`;
   $<HTMLSelectElement>('fl').addEventListener('change', e => { P.feelL = (e.target as HTMLSelectElement).value; feelView(); (e.target as HTMLElement).blur(); });
   $<HTMLSelectElement>('fr').addEventListener('change', e => { P.feelR = (e.target as HTMLSelectElement).value; feelView(); (e.target as HTMLElement).blur(); });
   $<HTMLInputElement>('cw-beat').addEventListener('change', e => { cw.useBeat = (e.target as HTMLInputElement).checked; feelView(); (e.target as HTMLElement).blur(); });
+  $<HTMLInputElement>('cw-tol').addEventListener('change', e => { CWTOL.on = (e.target as HTMLInputElement).checked; feelView(); (e.target as HTMLElement).blur(); });
   out.innerHTML = lines.join('<br>');
   if (text.length < 1.5e6) try { localStorage.setItem('arena_skillfeel', text); localStorage.setItem('arena_skillfeel_name', name); } catch { /* file:// 某些浏览器不给 */ }
   feelView();
@@ -690,7 +691,10 @@ function feelView() {
     if (cw.has(id)) {
       const a = SKILL_FEEL.ability(id), st = a?.stats;
       const stat = st ? ` · 数值 ${st.damage ? `伤害 ${st.damage.value}${st.damage.unit === 'abs' ? '' : ' ' + st.damage.unit}` : ''}${st.radius !== undefined ? ` 半径 ${st.radius}` : ''}${st.cooldown !== undefined ? ` 冷却 ${st.cooldown}` : ''}` : '';
-      return `<div><b>${label}</b> <span class="json">${esc(SKILL_FEEL.displayName(id) ?? id)}</span>（Castwright hitFeel，判定 / 伤害仍用 ${sk.baseId}${stat}）${cw.describe(id)}</div>`;
+      // 11-26 judge 段 = 重击类判定（软拍上 = 空拍）；tolerance 乘难度窗口（?off=cwtol / 下面勾选框关）
+      const rf = feelOf(sk, heavyBtn), base = fight?.windowMs ?? P.winMs ?? windowFor(P.diff), jt = SKILL_FEEL.segments(id).find(x => x.beat?.judge)?.beat?.tolerance;
+      const win = rf.heavy ? `<span class="${rf.windowMul !== 1 ? 'json' : 'fb'}"> · 判定窗口 ${judgeWindowOf(rf, base) ?? base}ms${jt ? `（${jt} ×${rf.windowMul}${CWTOL.on ? '' : '，cwtol 关'}）` : ''} · 重击类判定（软拍上 = 空拍）</span>` : ' · 不送完美判定';
+      return `<div><b>${label}</b> <span class="json">${esc(SKILL_FEEL.displayName(id) ?? id)}</span>（Castwright hitFeel，判定 / 伤害仍用 ${sk.baseId}${stat}）${win}${cw.describe(id)}</div>`;
     }
     const f = feelOf(sk, heavyBtn);
     const v = (k: keyof ResolvedFeel['from'], s: string) => `<span class="${f.from[k] === 'json' ? 'json' : 'fb'}">${s}</span>`;
@@ -713,7 +717,7 @@ $('feel-sample').addEventListener('click', () => loadFeelText(__CW_SELFTEST__, '
 resize();
 startFight();
 try { const t = localStorage.getItem('arena_skillfeel'); if (t) loadFeelText(t, `${localStorage.getItem('arena_skillfeel_name') ?? '上次'}（自动恢复）`); else feelView(); } catch { feelView(); }
-(window as unknown as { __arena: unknown }).__arena = { P, BELL, BELL_RULES, get fight() { return fight; }, get boss() { return boss; }, get player() { return player; }, get clock() { return clock; }, start: startFight, loadFeel: (j: unknown, n = 'console') => loadFeelText(typeof j === 'string' ? j : JSON.stringify(j), n), roll: doRoll, attack: doAttack, burst: doBurst, BOSSES: BOSSES.map(b => b.key), feel, BELL_CAM, get burstCam() { return burstCam; }, get heavyCd() { return heavyCd; }, cdText: () => $('cd').textContent, set pause(v: boolean) { paused = v; }, get pause() { return paused; }, cw, table: SKILL_FEEL, feelView };
+(window as unknown as { __arena: unknown }).__arena = { P, BELL, BELL_RULES, get fight() { return fight; }, get boss() { return boss; }, get player() { return player; }, get clock() { return clock; }, start: startFight, loadFeel: (j: unknown, n = 'console') => loadFeelText(typeof j === 'string' ? j : JSON.stringify(j), n), roll: doRoll, attack: doAttack, burst: doBurst, BOSSES: BOSSES.map(b => b.key), feel, BELL_CAM, get burstCam() { return burstCam; }, get heavyCd() { return heavyCd; }, cdText: () => $('cd').textContent, set pause(v: boolean) { paused = v; }, get pause() { return paused; }, cw, table: SKILL_FEEL, feelView, CWTOL };
 if (Q.get('cw') === '1') { const loc = (u: string | null, d: string) => (u && /^(ws|http):\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/.test(u) ? u : d); cw.connect(loc(Q.get('cwws'), 'ws://127.0.0.1:47615'), loc(Q.get('cwhttp'), 'http://127.0.0.1:47616')); }
 setInterval(() => { if (cw.fired.length) feelView(); }, 500);
 requestAnimationFrame(frame);

@@ -1,6 +1,7 @@
 # Castwright 接入说明（wip/castwright）
 
-> 对象：Rhett / 后续接手的人。分支 `wip/castwright`（基于 `6c1524f`），待与 `wip/bellbeat` 合并。
+> 对象：Rhett / 后续接手的人。分支 `wip/castwright`（基于 `6c1524f`）。
+> 11-26 已本地合并进 `wip/bellbeat`（合并提交 cd661e0，未推远端）；合并后另一个提交把节拍 `tolerance` 接到判定窗口（`?off=cwtol`），并定下 judge 段 = 重击类判定（近战软拍上 = 空拍），见第 6 节「合并后」。
 > 规格：Castwright 技能编辑器导出规格 v1（`bundle.json`，`format = "castwright.bundle"`、`formatVersion = 1`，字段以规格附带的 `schema/` 为准）；节拍字段以《节拍字段 v1》共用定义为准（见第 6 节）。
 > 旧草案 `docs/技能编辑器导出格式_草案.md` 已废弃，只留字段去向表。
 
@@ -15,7 +16,7 @@
 | 训练场 | `arena/cwarena.ts` + `arena/main.ts` | 拖入导出包，按 hitFeel 段驱动打击感 + vfx-three 特效；`?cw=1` 热改 | 训练场单独产物 |
 | 自检 | `src/simCwFeel.ts`（`npm run cwfeel`）、`test/cw_e2e.mjs`、`arena/shot_cw.mjs`、`arena/cw_mock_serve.mjs`、`arena/cw_selftest/` | 单元自检、游戏联调、训练场截图 + 热改、mock export / serve、测试数据 | — |
 
-改动游戏主线的地方只有三处挂钩：`build-web.mjs`（`--cw` 开关 + cw-swap 插件）、`src/web/main.ts`（import；每帧 `cwFrame(rawDt)`；boot 末 `cwInit(...)`）、`src/web/casting.ts`（import；`executeSkill` 开头 `cwCast(s)`）。`bellbeat.ts` / `BossBrain` / `raid.ts` 没有改。
+改动游戏主线的地方只有三处挂钩：`build-web.mjs`（`--cw` 开关 + cw-swap 插件）、`src/web/main.ts`（import；每帧 `cwFrame(rawDt)`；boot 末 `cwInit(...)`）、`src/web/casting.ts`（import；`executeSkill` 开头 `cwCast(s)`）。`BossBrain` / `raid.ts` 没有改；`bellbeat.ts` 合并后只改了送判定的窗口（`judgeWindowOf`，见第 6 节）。
 
 ## 2. 开关
 
@@ -24,6 +25,7 @@
 | `node build-web.mjs --cw` | 构建 | 打进 Castwright 联调代码 → `web/index_cw.html`（`--dlc=dlc1` 则 `web/index_dlc1_cw.html`）。**不加时 `./cwlink` 换成 `cwlink_off.ts` 空替身，产物里没有任何 Castwright 代码** |
 | `?cw=1` | 网址 | 只有 `--cw` 产物认：连 `ws://127.0.0.1:47615`、拉 `http://127.0.0.1:47616/bundle.json`。可选 `&cwws=` / `&cwhttp=`，**只接受 127.0.0.1 / localhost**，别的地址回落到缺省本机地址 |
 | `?off=cwfeel` | 网址 / `localStorage.darkrock_cine_off` / 命令行 `BELL_OFF` | 不执行 Castwright 打击感（执行器不跑，兼容视图也不退化给顿帧 / 震屏）；数值 / 名字 / 特效照旧 |
+| `?off=cwtol` | 同上（训练场另有勾选框「tolerance 乘窗口」） | 节拍 `tolerance` 不改判定窗口（= 合并前：judge 段照旧送完美判定，窗口按难度） |
 | `?off=skillfeel` | 同上 | 读取层不给任何外部数据（全部回退游戏现有值），保留原语义 |
 | `?off=bellbeat` | 同上 | 钟鸣节拍战全关；节拍字段没有节拍源 → 按原时刻（等同没写节拍字段） |
 | 设置「战斗特写」/ `?off=bellslow` | 设置 / 网址 | 同时关掉 hitFeel 慢动作（与完美翻滚子弹时间同一套） |
@@ -103,7 +105,8 @@ npm run arena && node arena/shot_cw.mjs   # 训练场：三连斩分段打击感
 - 映射到暗岩：
   - `judge` → 兼容视图 `heavy`：有 judge 段的技能才送钟鸣完美判定（判定时刻仍是游戏结算那一刻，窗口按难度，奖励照旧）。
   - 判定点到达 → `onBeatCue`：记入 `__cw.feel.beatCues`，并发 telemetry（`kind:"cue"`, `cue:"beat.<段>"`）给编辑器。
-  - `tolerance`：已读取，**暂未驱动窗口**（窗口在 `bellbeat.ts` / `core/BellBeat.ts`，为了少碰 bellbeat 本分支没接；建议合并后按 tight ×0.75 / normal ×1 / loose ×1.25 乘难度窗口）。
+  - `tolerance`（合并后接上，`?off=cwtol` 关）：技能**第一个 judge 段**的 tolerance → 判定窗口 × `TOLERANCE_MUL`（tight ×0.75 / normal ×1 / loose ×1.25），乘在难度窗口上（训练场滑条手调时乘手调值）：普通 300ms → 225 / 300 / 375，英雄起 200ms → 150 / 200 / 250（`?off=bellwide` 时同比）。**只对 Castwright judge 段生效**：非判定段写的 tolerance 不管；没有 judge 段的技能、没有 Castwright 数据的技能、翻滚都不变。同一技能多个 judge 段 tolerance 不同时以命中时刻最早的为准（游戏每次施放只在结算那一刻判一次）。完美重击 +15% 的预判（`heavyDamageMul`）用同一个窗口。实现：`SkillFeel.get()` 给 `windowMul`，`judgeWindowOf(f, 难度窗口)`（normal / 没写 → 返回 undefined，判定走原路径，模拟与合并前逐字节一致），`web/bellbeat.ts` 的 `bellOnHit` / `bellHeavyScope` 与训练场 `doAttack` 都走它。旧草案 `perfectWindowMs` 仍优先。
+  - **judge 段与近战软拍（合并后定）**：judge 段是玩家技能命中卡拍点，按「玩家技能命中卡拍 = 重击类判定」处理——送的是 `fight.judge('heavy')`，近战软拍（`bellmeleesoft`）开着时**只对机制拍判定**；落在只有近战登记的软拍上 = 空拍（不判定、不计完美率、不叠回响、不吃完美重击 +15%），loose 也一样（窗口放宽不会把软拍变成可判定拍）。软拍仍只有翻滚能判完美。理由：软拍是为了不让重击死等近战拍而设，卡拍技能本质是一记重击，按机制拍同等判定会让 judge 技能绕过软拍规则。`?off=bellmeleesoft` 时与合并前一样看全部判定拍。
 - 训练场：拍轴上画即将触发的段（青色菱形，判定点金框），面板列出每段原时刻 → 卡拍后时刻；「节拍字段卡拍」勾选框可关。
 
 ## 7. 热改覆盖范围
@@ -133,11 +136,13 @@ npm run arena && node arena/shot_cw.mjs   # 训练场：三连斩分段打击感
 - 游戏联调 `test/cw_e2e.mjs`：连上 mock serve 同步导出包；旋风斩 1 段触发 HitStop / Shake / Flash / Knockback / Reaction / Sound；三段时间轴 9 个回调全部触发；同一产物不带 `?cw=1` 时 `window.__cw` 不存在。页面另有 2 条 `ERR_FILE_NOT_FOUND`（沙箱没有美术 / 音乐包，与本改动无关）。
 - 训练场 `arena/shot_cw.mjs`：三连斩三段（拍 0.5 / 1.5 / 2.5，第三段为判定点）依次触发，第三段命中定帧截图 `dist/arena/shot_cw.png`（非实机；俯视镜头 + 训练场无泛光，刀光很淡，主要看左上角三段回调列表、首领闪白与判定点提示）。
 
+- **合并后（11-26，`wip/bellbeat` cd661e0 + tolerance 提交）**：三套类型检查 0 报错；`npm run bellbeat` 全部通过，输出与 a14caa4 逐字节一致（默认与 `BELL_OFF=cwfeel` 都是）；parity 默认 33736f2b、`BELL_OFF=bellmelee,bellspecial,bellcue2raid,bellphase,bellmeleesoft,cwfeel` cc0f82bc、`BELL_OFF=bellbeat,cwfeel` 8600bfee、`BELL_OFF=cwtol` 33736f2b；`npm run cwfeel` 40/40（新增 tolerance / cwtol / 软拍空拍 9 项）；`arena:shot` 44 首领无报错、软拍检查 OK、tolerance 检查 OK；`arena/shot_cw.mjs` 三段 + 热改通过；默认构建 17078002 字节，不含 ws 客户端 / vfx-three / 47615 / cwlink（只有读取层里的 `"castwright.bundle"` 格式字符串）。合并截图 `node arena/shot_merge.mjs` → `dist/arena/shot_merge.png`（非实机）。
+
 ## 9. 已知限制 / 待办
 
 - 运行时 vendored 的 `vfx-player.js` 是试接分支那一版（没有 hitFeel 默认实现）；打击感由游戏侧 `core/CwFeel.ts` 执行，事件字段对齐规格 `HitFeelHooks`。拿到新版 runtime-web 时可整目录替换，hitFeel 仍由游戏回调执行（给了回调的路，播放器默认实现不再做）。
 - 震屏的 `freq` / `decay` / `dur`、顿帧 `curve` / `bloom`、模糊 `chroma` 没有对应游戏系统，只取强度。
 - 首领不吃击退 / 受击反应（游戏规则），hitFeel 的这两路只作用于小怪。
-- 节拍 `tolerance` 未驱动判定窗口（见第 6 节）；节拍源时钟受顿帧影响、执行器按真实时间，顿帧瞬间有几十毫秒级偏差。
+- 节拍 `tolerance` 只在结算那一刻判一次、取第一个 judge 段（多判定段各自判定没做）；节拍源时钟受顿帧影响、执行器按真实时间，顿帧瞬间有几十毫秒级偏差。
 - 刀光不贴剑身（弧线模式），旋风类按 `sweep≥300` 反解目标点（同试接分支）。
 - 软件渲染下帧率测不准，电脑端 ≥45 帧需真机验证。
