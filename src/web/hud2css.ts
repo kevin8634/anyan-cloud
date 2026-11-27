@@ -140,6 +140,48 @@ html.hud2.h2cmp:not(.phone) #h2-compass.on{display:block;position:fixed;left:50%
 #h2-compass .ob.edge{opacity:.6}
 #h2-compass .d{position:absolute;top:32px;transform:translateX(-50%);font-size:12px;color:rgba(239,230,210,.75);white-space:nowrap;text-shadow:0 1px 3px #000;letter-spacing:.5px}
 #h2-compass .c{position:absolute;left:50%;top:22px;width:5px;height:5px;margin-left:-2.5px;transform:rotate(45deg);background:rgba(201,164,92,.7)}
+/* ---- 首领条放顶部 + 节拍时间轴紧贴下方（hud2boss） ---- */
+html.hud2.h2boss:not(.phone) #boss-frame{top:calc(16px + var(--sat));width:min(760px,54vw)}
+html.hud2.h2boss:not(.phone) #boss-frame .plate{padding:0;background:none;border:0;border-image:none;box-shadow:none}
+html.hud2.h2boss:not(.phone) #boss-frame .plate::before,html.hud2.h2boss:not(.phone) #boss-frame .plate::after{top:auto;bottom:-3px;width:7px;height:7px;transform:rotate(45deg);background:#c9a45c;box-shadow:none}
+html.hud2.h2boss:not(.phone) #boss-frame .plate::before{left:-12px}
+html.hud2.h2boss:not(.phone) #boss-frame .plate::after{right:-12px}
+html.hud2.h2boss:not(.phone) #boss-frame .plate>b{display:block;text-align:center;font:500 22px/1.25 var(--h2-serif);letter-spacing:5px;color:var(--h2-ivory);text-shadow:0 2px 6px #000,0 0 14px rgba(0,0,0,.6);margin-bottom:6px}
+html.hud2.h2boss:not(.phone) #bf-phase{display:block;font:400 12px/1.3 var(--h2-serif)!important;letter-spacing:2px;color:rgba(226,196,127,.8)!important}
+html.hud2.h2boss:not(.phone) #boss-frame .bar{height:4px;border:0;border-radius:0;background:rgba(0,0,0,.5);box-shadow:0 0 0 1px rgba(201,164,92,.38);overflow:visible}
+html.hud2.h2boss:not(.phone) #bf-hp{background:linear-gradient(90deg,#6a1812,#c23e2c)!important;background-image:none}
+html.hud2.h2boss:not(.phone) #bf-hpt{display:none}
+html.hud2.h2boss:not(.phone) .bf-emb{display:none}
+html.hud2.h2boss:not(.phone) #bf-ticks{left:0;right:0;bottom:-2px;height:8px}
+html.hud2.h2boss:not(.phone) #bf-ticks i{top:0;width:8px;height:8px;margin-left:-4px}
+html.hud2.h2boss:not(.phone) #bf-ticks i::before{display:none}
+html.hud2.h2boss:not(.phone) #bf-ticks b{bottom:0;width:6px;height:6px;left:1px;background:#e2c47f;box-shadow:0 0 0 1px rgba(0,0,0,.7)}
+html.hud2.h2boss:not(.phone) #bf-buffs{justify-content:center;transform:scale(.85)}
+html.hud2.h2boss:not(.phone) #castbar{margin:7px auto 0;width:46%;padding:0;background:none;box-shadow:none}
+html.hud2.h2boss:not(.phone) #castbar .bar{height:2px;box-shadow:none;background:rgba(201,164,92,.2)}
+html.hud2.h2boss:not(.phone) #castbar .bar>i{background-color:#e2c47f}
+html.hud2.h2boss:not(.phone) #castbar .bar>i::after{display:none}
+html.hud2.h2boss:not(.phone) #castbar .bar>span{top:4px;font:400 12px/1 var(--h2-serif);color:rgba(239,230,210,.85);letter-spacing:2px;text-shadow:0 1px 3px #000}
+html.hud2.h2boss:not(.phone) #bell-hud{top:64px;bottom:auto;width:min(760px,54vw);transform:translateX(-50%) scale(var(--ui));transform-origin:top center}
+html.hud2.h2boss:not(.phone) #bell-hud .bh-track{height:30px;border:0;border-radius:0;background:none;overflow:visible;-webkit-mask:linear-gradient(90deg,transparent,#000 10%,#000 90%,transparent);mask:linear-gradient(90deg,transparent,#000 10%,#000 90%,transparent)}
+html.hud2.h2boss:not(.phone) #bell-hud .bh-track::before{content:'';position:absolute;left:0;right:0;top:50%;height:1px;background:rgba(201,164,92,.5)}
+html.hud2.h2boss:not(.phone) #bell-hud .bh-judge{left:50%;top:-3px;bottom:-3px;width:1px;margin-left:-.5px;border-radius:0;background:#e2c47f;box-shadow:none}
+html.hud2.h2boss:not(.phone) #bell-hud .bh-judge::before,html.hud2.h2boss:not(.phone) #bell-hud .bh-judge::after{content:'';position:absolute;left:-3px;width:7px;height:7px;transform:rotate(45deg);background:#e2c47f}
+html.hud2.h2boss:not(.phone) #bell-hud .bh-judge::before{top:-4px}
+html.hud2.h2boss:not(.phone) #bell-hud .bh-judge::after{bottom:-4px}
+html.hud2.h2boss:not(.phone) #bell-hud .bh-win{left:50%;background:linear-gradient(90deg,transparent,rgba(226,196,127,.14),transparent)}
+html.hud2.h2boss:not(.phone) #bell-hud .bh-info{right:auto;left:100%;top:8px;margin-left:12px;white-space:nowrap;font:400 11px/1 var(--h2-serif);color:rgba(239,230,210,.45)}
+html.hud2.h2boss:not(.phone) #bell-hud .bh-m.h2ic{width:20px;height:20px;margin:-10px 0 0 -10px;border-radius:0;background:none;box-shadow:none;color:rgba(226,196,127,.75);opacity:1;animation:none;filter:drop-shadow(0 1px 2px #000)}
+html.hud2.h2boss:not(.phone) #bell-hud .bh-m.h2ic svg{width:100%;height:100%;display:block}
+html.hud2.h2boss:not(.phone) #bell-hud .bh-m.h2ic.soft{width:15px;height:15px;margin:-7.5px 0 0 -7.5px;color:rgba(226,196,127,.55)}
+html.hud2.h2boss:not(.phone) #bell-hud .bh-m.h2ic.dim{width:1px;height:7px;margin:-3.5px 0 0 0;background:rgba(201,164,92,.4)}
+html.hud2.h2boss:not(.phone) #bell-hud .bh-m.h2ic.arm{color:#f3dc9c}
+html.hud2.h2boss:not(.phone) #bell-hud .bh-m.h2ic.hit{color:#fff4d6}
+html.hud2.h2boss:not(.phone) #bell-hud .bh-m.h2ic.past{opacity:.35}
+html.hud2.h2boss:not(.phone) #yell{top:calc(178px + var(--sat))}   /* 首领喊话原在 15% 高，会压住节拍轴，挪到节拍轴下方 */
+html.hud2.h2boss:not(.phone) #bell-perfect{top:30%;font:500 36px/1 var(--h2-serif);letter-spacing:10px;color:#efe0b8;text-shadow:0 2px 8px rgba(0,0,0,.8)}
+html.hud2.h2boss:not(.phone) #bell-perfect small{font:400 13px/1.6 var(--h2-serif);letter-spacing:3px;color:rgba(239,230,210,.8)}
+html.hud2.h2boss:not(.phone) #bell-perfect.soft{font-size:26px;letter-spacing:8px}
 /* ---- 右上按钮：淡一档 ---- */
 ${P} #topbtns{opacity:.72}
 ${P} #topbtns .mbtn{filter:sepia(.25) saturate(.8)}

@@ -19,6 +19,7 @@ import { dgxRun } from './dungeonplus';
 import * as BFX from './bossfx';
 import * as M from './models';
 import { fx, live } from './vfx';
+import { hud2On } from './hud2flag';   // 11-27 新 HUD：首领条放顶部 + 节拍轴（?off=hud2 / hud2boss 回旧底部节拍条）
 
 // ---------------------------------------------------------------- 开关（模块加载即读：首领大脑建出来之前就要定）
 const OFF_LIST = (() => {
@@ -99,24 +100,41 @@ html.phone #bell-perfect.soft{font-size:22px}`;
   const track = document.createElement('div'); track.className = 'bh-track';
   const win = document.createElement('div'); win.className = 'bh-win'; track.appendChild(win);
   const judge = document.createElement('div'); judge.className = 'bh-judge'; track.appendChild(judge);
-  const marks = Array.from({ length: 16 }, () => { const m = document.createElement('div'); m.className = 'bh-m'; m.style.display = 'none'; track.appendChild(m); return m; });
+  const marks = Array.from({ length: H2B ? 28 : 16 }, () => { const m = document.createElement('div'); m.className = 'bh-m'; m.style.display = 'none'; track.appendChild(m); return m; });
   const info = document.createElement('div'); info.className = 'bh-info'; track.appendChild(info);
   root.append(row, track);
   const perfect = document.createElement('div'); perfect.id = 'bell-perfect';
   document.body.append(root, perfect);
   hud = { root, track, marks, cells, btn, perfect, info };
 }
+/** 11-27 hud2boss：节拍轴挪到顶部首领条正下方，判定线居中（右往左流），钟铃换成首领出招图标（电脑；手机仍是旧底部条） */
+const H2B = hud2On('hud2boss');
+const h2bNow = () => H2B && !document.documentElement.classList.contains('phone');
+/** 出招图标：机制拍 = 钟（红圈 / 读条 / 召唤这类机制落地），软拍 = 弧斩（首领近战普攻），空拍 = 细刻度 */
+const H2_ICON = {
+  mech: '<svg viewBox="0 0 24 24"><path d="M12 3c.8 0 1.3.5 1.3 1.2v.6c3.2.7 5 3.4 5 7v4c0 1.4.8 2.5 2.2 3.5v1.1H3.5v-1.1C4.9 18.3 5.7 17.2 5.7 15.8v-4c0-3.6 1.8-6.3 5-7v-.6C10.7 3.5 11.2 3 12 3z" fill="currentColor"/></svg>',
+  soft: '<svg viewBox="0 0 24 24"><path d="M4 18c5-1 11-5 15-13-1 6-5 12-13 15z" fill="currentColor"/></svg>',
+  dim: '',
+};
+function h2Place() {
+  // 首领条（#boss-frame）显示时紧贴它的下沿；没显示（脚本首领还没出血条）就放在顶部同一位置
+  const bf = document.getElementById('boss-frame');
+  const top = bf && bf.style.display === 'block' ? Math.round(bf.getBoundingClientRect().bottom + 2) : 64;
+  if (hud && hud.root.dataset.top !== String(top)) { hud.root.dataset.top = String(top); hud.root.style.top = `${top}px`; }
+}
 function hudFrame(src: BellSource | null) {
   if (!hud) return;
   if (!src || !fight) { hud.root.style.display = 'none'; return; }
   hud.root.style.display = 'block';
-  const c = src.clock, t = c.t, W = hud.track.clientWidth || 440, J = 0.16;
+  const h2 = h2bNow();
+  if (h2) h2Place();
+  const c = src.clock, t = c.t, W = hud.track.clientWidth || 440, J = h2 ? 0.5 : 0.16;
   const H = Math.max(HORIZON, c.period * (cueLeadBeats() + 0.6));   // 慢拍首领也至少看得到提前提示的那几拍
   const winPx = (fight.windowMs / 1000) / H * W * (1 - J);
   (hud.track.children[0] as HTMLDivElement).style.width = `${Math.max(4, winPx)}px`;
   // 11-25 只判定出招拍（?off=bellcueonly 关）：判定拍 = 钟铃（首领出招对齐的那一拍）；空拍弱化成小点
   const cueOnly = bellOn('cueonly');
-  const beats = c.beats(t - 0.25, t + H), armT = c.period * cueLeadBeats();
+  const beats = c.beats(t - (h2 ? H * J / (1 - J) : 0.25), t + H), armT = c.period * cueLeadBeats();   // hud2：判定线左边也看得到刚过去的拍
   hud.marks.forEach((m, i) => {
     const b = beats[i];
     if (!b) { m.style.display = 'none'; return; }
@@ -127,6 +145,8 @@ function hudFrame(src: BellSource | null) {
     const soft = cue && cueOnly && c.isSoft(b.time);   // 11-26 近战软拍（?off=bellmeleesoft）：更小更淡，不脉动
     // 判定拍进入提前提示范围（和金环开始收缩同一刻）= arm（亮起脉动）
     m.className = !cue ? 'bh-m dim' : soft ? `bh-m soft${b.time - t <= armT && b.time > t ? ' arm' : ''}${Math.abs(b.time - t) * 1000 <= fight!.windowMs / 2 ? ' hit' : ''}` : `bh-m${b.accent || cueOnly ? ' ac' : ''}${cueOnly && b.time - t <= armT && b.time > t ? ' arm' : ''}${Math.abs(b.time - t) * 1000 <= fight!.windowMs / 2 ? ' hit' : ''}`;
+    if (h2) { const k = !cue ? 'dim' : soft ? 'soft' : 'mech'; if (m.dataset.ic !== k) { m.dataset.ic = k; m.innerHTML = H2_ICON[k]; } m.classList.add('h2ic'); if (b.time < t - fight!.windowMs / 2000) m.classList.add('past'); }
+    else if (m.dataset.ic) { m.dataset.ic = ''; m.innerHTML = ''; }
   });
   hud.cells.forEach((cell, i) => cell.classList.toggle('on', i < fight!.echo));
   hud.root.classList.toggle('full', fight.burstReady);
@@ -173,6 +193,36 @@ function ringFrame(src: BellSource | null) {
   const g = soft ? ring.gSoft : ring.gHard; if (ring.outer.geometry !== g) ring.outer.geometry = g;
   om.opacity = (near ? 1 : 0.25 + 0.55 * (1 - k)) * (soft ? 0.45 : 1);
   im.opacity = (near ? 0.9 : idle ? 0.12 : 0.3) * (soft ? 0.6 : 1);
+}
+
+// ---------------------------------------------------------------- 11-27 hud2ring：金环上的回响 5 段弧 + 翻滚冷却弧（?off=hud2 / hud2ring 关）
+// 回响弧：首领战时在金环外圈画 5 段，亮几段 = 回响几层，满层整圈亮；翻滚冷却弧：翻滚冷却中在金环内侧画一段（剩余比例，走完消失），首领战外也显示。
+// 游戏里没有单独的「右键重击」键（重击 = 技能 1–4 / 大招命中判定），所以金环上画的是 Shift 翻滚的冷却；训练场有右键重击，画重击冷却。
+const H2R = hud2On('hud2ring');
+let arcs: { echo: THREE.Mesh[]; dodge: THREE.Mesh; dodgeK: number } | null = null;
+const arcMat = (c: number, op: number) => { const m = new THREE.MeshBasicMaterial({ color: new THREE.Color(c).multiplyScalar(1.4), transparent: true, opacity: op, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, toneMapped: false }); m.userData.outlineParameters = { visible: false }; return m; };
+function arcsFrame(src: BellSource | null) {
+  if (!H2R || !CX.player || !CX.scene) return;
+  if (!arcs) {
+    const N = BELL_RULES.echoMax, gap = 0.16, span = (Math.PI * 2) / N;
+    const echo = Array.from({ length: N }, (_, i) => { const m = new THREE.Mesh(new THREE.RingGeometry(1.1, 1.17, 24, 1, Math.PI / 2 - span * (i + 1) + gap / 2, span - gap), arcMat(GOLD, 0.2)); m.rotation.x = -Math.PI / 2; m.renderOrder = 5; m.visible = false; CX.scene.add(m); return m; });
+    const dodge = new THREE.Mesh(new THREE.RingGeometry(0.76, 0.81, 48, 1, Math.PI / 2, Math.PI * 2), arcMat(GOLD2, 0.45)); dodge.rotation.x = -Math.PI / 2; dodge.renderOrder = 5; dodge.visible = false; CX.scene.add(dodge);
+    arcs = { echo, dodge, dodgeK: -1 };
+  }
+  const pp = CX.player.pos, fightOn = !!src && !!fight && bellOn('burst') && bellOn('ring');
+  arcs.echo.forEach((m, i) => {
+    m.visible = fightOn;
+    if (!fightOn) return;
+    m.position.set(pp.x, pp.y + 0.065, pp.z);
+    (m.material as THREE.MeshBasicMaterial).opacity = fight!.burstReady ? 0.95 : i < fight!.echo ? 0.75 : 0.14;
+  });
+  const cd = CX.dodge.cooldown, left = Math.max(0, CX.dodge.cooldownLeft(CX.T)), k = cd > 0 && left > 0.05 && CX.player.alive ? left / cd : 0;
+  arcs.dodge.visible = k > 0;
+  if (k > 0) {
+    arcs.dodge.position.set(pp.x, pp.y + 0.066, pp.z);
+    const q = Math.round(k * 48) / 48;
+    if (q !== arcs.dodgeK) { arcs.dodgeK = q; arcs.dodge.geometry.dispose(); arcs.dodge.geometry = new THREE.RingGeometry(0.76, 0.81, 48, 1, Math.PI / 2, Math.max(0.02, Math.PI * 2 * q)); }
+  }
 }
 
 // ---------------------------------------------------------------- 演出
@@ -362,6 +412,7 @@ export function bindBellBeat(c: Ctx) {
 export function bellTick(dt: number) {
   if (!BELL.on || !CX?.started || !CX.player) return;
   const src = bellActive();
+  arcsFrame(src && fight && fight.src === src ? src : null);   // 11-27 hud2ring（开关关 = 直接返回）
   if (!src) { if (fight) fight = null; hideHud(); return; }
   if (!fight || fight.src !== src) {
     if (src.diff === undefined) src.diff = webDiff();

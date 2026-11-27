@@ -49,6 +49,7 @@ export function bindHud2(c: Ctx) {
   bell.title = '钟鸣爆发（V）：在首领出招的钟铃拍上翻滚 / 重击积满 5 层回响后释放';
   bell.addEventListener('pointerdown', e => { e.stopPropagation(); e.preventDefault(); bellBurstKey(); });
   document.getElementById('skillbar')?.appendChild(bell);
+  if (hud2On('hud2boss')) root.classList.add('h2boss');   // 首领条放顶部 + 节拍轴（样式在上面；逻辑在 bellbeat.ts hudFrame）
   // 顶部罗盘条（hud2compass；首领战时让给首领条）
   if (hud2On('hud2compass')) {
     root.classList.add('h2cmp');
