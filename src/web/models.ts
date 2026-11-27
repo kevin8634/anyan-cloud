@@ -4,7 +4,8 @@ import { LAKE_ON, LAKE_WEXT, RIVER_X0, lakeBedY } from '../data/field_lake';   /
 import * as THREE from 'three';
 import type { RoadMask } from './road2';
 import { toon, glow, portalMaterial, runePlateMaterial, haloMaterial, beamMaterial, darkFlameMaterial, helixMaterial, ancientHelixMaterial, refineProp } from './gfx';
-import { makeCharacter, CharAnim, useHd, NPC_MODEL_HOOKS, BODY_SCALE, classBodyOf } from './chars';
+import { makeCharacter, CharAnim, useHd, NPC_MODEL_HOOKS, BODY_SCALE, classBodyOf, hdAvailable } from './chars';
+import { HERO2_ON } from './hero2flag';   // 11-27 主角样板（?on=hero2）
 import { registerHdClass } from './rig';
 import { hasIcon } from './icons';
 import { texToon, splatMaterial, setSplat, waterMaterial } from './textures';
@@ -224,6 +225,8 @@ function luxClass(model: string, clipSet: string, height: number, L: { tint?: nu
 }
 export function makeWarrior(look = 0): Rig {
   const L = LOOKS.warrior[look] ?? LOOKS.warrior[0];
+  // 11-27 主角样板 hero2（?on=hero2）：新写实主角优先（不看「角色模型」设置）；没内嵌 / 没加载成功 → 往下走原逻辑
+  if (HERO2_ON && hdAvailable('Hero2')) { const h = makeCharacter({ model: 'Hero2', tex: '', show: [], mats: 'hero2_lux', clipSet: 'warrior', height: 2.1, forceHd: true }); if (h) { h.root.userData.lux = true; h.root.userData.hero2 = true; return fromChar(h); } }
   // v1.2.0-m1 写实人形（设置「角色模型」允许且加载成功时）；否则经典 KayKit 骑士
   // v1.2.23 比赛版：Lux3D 写实战士（只有 assets_aholo 构建里有这个模型；色调用 Lux3D 原贴图，外观档只轻微染色）
   { const ov = classBodyOf('warrior'); if (ov && useHd(ov)) { const r = luxClass(ov, 'warrior', 2.1, L); if (r) { r.root.userData.body40 = ov; return r; } } }   // 11-04 22:40 战士 40 级套装整身外观

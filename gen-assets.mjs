@@ -52,6 +52,8 @@ export function genAssets(pack = 'base', { ktx2 = false } = {}) {
   // v1.2.0-m1b：只嵌入已在 rig.ts HD_RIGS 注册使用的写实模型（UBC / Outfits 原样入库，接入后再加进来，避免离线 HTML 白涨）
   const HD_EMBED = ['UAL_Mannequin', 'UBC_Male', 'Outfit_Male_Ranger', 'Mixamo_Anims', 'UBC_Female', 'Outfit_Male_Peasant', 'LUX_Warrior'];   // v1.2.23 LUX_Warrior 只在比赛包 assets_aholo 里有   // v1.2.18 + 女底座（法师）+ 平民套（炼金），贴图 webp（tools/hd-webp.mjs）   // v1.2.17 + Mixamo 动作库（只有骨架 + 16 个动作）   // v1.2.4 战士写实：UBC 底座 + 游侠套（动作借 UAL）
   if (A.has('models_hd/')) for (const f of A.list('models_hd/')) if (f.endsWith('.glb') && (HD_EMBED.includes(f.replace('.glb', '')) || /^LUX_\w+(?<!_raw)\.glb$/.test(f))) hd[f.replace('.glb', '')] = B64(A, 'models_hd/' + f);
+  // 11-27 主角样板 hero2：模型不进仓库，构建时 HERO2_GLB=<glb 路径> 才内嵌（运行时还要 ?on=hero2 才用）；不设该变量时产物不变
+  if (process.env.HERO2_GLB && existsSync(process.env.HERO2_GLB)) hd.Hero2 = readFileSync(process.env.HERO2_GLB).toString('base64');
   out.push(`export const HD_GLB: Record<string, string> = ${JSON.stringify(hd)};`);
   const crea = {};
   const CREA_SKIP = new Set(['wl_ferry_death_apose', 'wl_ferry_death_fit', 'wl_ferry_death_t', 'wl_ferry_death_t_rigged']);   // v1.2.80 合并：死渡绑骨试验件未接入代码，不打进单页（文件保留）
