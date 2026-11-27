@@ -3,6 +3,7 @@
 import type { Ctx } from './main';
 import { packExtKey, packs, type PackExtKey } from '../core/ContentPacks';
 import { showTip, hideTip } from './hudbar';
+import { hud2On } from './hud2flag';
 
 let CX!: Ctx;
 let el: HTMLDivElement | null = null;
@@ -27,7 +28,7 @@ function create() {
   const bar = document.getElementById('skillbar'); if (!bar) return null;
   const st = document.createElement('style'); st.id = 'sk-ext-css'; st.textContent = CSS; document.head.appendChild(st);
   const d = document.createElement('div'); d.id = 'sk-ext';
-  d.innerHTML = `<div class="xr"></div><div class="xi"></div>${CX.isTouch ? '' : '<div class="xk">T</div>'}<div class="xp"></div>`;
+  d.innerHTML = `<div class="xr"></div><div class="xi"></div>${CX.isTouch ? '' : `<div class="xk">${hud2On('hud2keys') ? 'F' : 'T'}</div>`}<div class="xp"></div>`;
   let press = 0;
   const down = (ev: Event) => {
     ev.preventDefault(); ev.stopPropagation(); extKeyUse();
@@ -65,7 +66,7 @@ export function extKeyUpdate(dt: number) {
   if (pct !== lastPct) { lastPct = pct; el.style.setProperty('--p', String(pct)); (el.querySelector('.xp') as HTMLElement).textContent = ready ? k.name : `${pct}%`; }
   if (ready !== lastReady) { lastReady = ready; el.classList.toggle('ready', ready); }
 }
-/** T 键 / 点按钮 */
+/** T 键 / 点按钮（11-27 hud2keys：本体职业没有 F 时 F 键也走这里，T 留作不显示的兼容键） */
 export function extKeyUse(): boolean {
   const k = packExtKey(); if (!k) return false;
   try { const ok = k.use(); if (el) t = 1; return ok; } catch (e) { console.error('扩展按键出错', e); return false; }

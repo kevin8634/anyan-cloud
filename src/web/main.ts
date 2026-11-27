@@ -188,7 +188,8 @@ import { bindPackRt, packEvent } from './packrt';   // v1.1.1 内容包战斗运
 import { bindExtKey, extKeyUpdate, extKeyUse } from './extkey';   // v1.1.1 扩展按键（第 7 键）
 import { packBuffTick, packBuffTotals } from './packbuff';   // v1.2.37c 内容包限时增益
 import { camCollide, camCollideReset } from './camcollide';   // 11-07 BUG#3 相机防穿透
-import { bindSlotKey, slotKeyUpdate, slotKeyUse, slotKeyState, slotEquip } from './slotkey';   // v1.2.15 第 8 技能格（G）
+import { bindSlotKey, slotKeyUpdate, slotKeyUse, slotKeyState, slotEquip, slotCastKey, slotKeySave, slotKeyLoad } from './slotkey';   // v1.2.15 第 8 技能格（G）；11-27 hud2keys 改为装进技能格 1–4
+import { hud2On } from './hud2flag';   // 11-27 新 HUD 开关
 import { bindWorldBoss, wbSave, wbLoad, wbUpdate, wbDebug, wbSpawnNow, wbHud, wbState, wbClock } from './worldboss';
 import { bindEnemies, spawnWorldEnemies, spawnFieldEnemies, spawnWildEnemies, enemyStrike, enemyShots, updateEnemyShots, boss, bossBrain, bossDef, telegraphs, poisonZones, applyBossEffect, spawnDungeon, spawnRootSpike, clearDungeonEnemies, openGate, gateAnims, dungeonLock, enterDungeon, fieldLock, enterField, leaveField, leaveDungeon } from './enemies';
 // ======================================================================
@@ -982,7 +983,7 @@ function save() {
   const tp = talentPagesSave();
   const fresh = { classId: cls.id, inventory: inventory.save(), level: progression.save(), talents: tp.talentPages[tp.talentPage], quests: quests.save(), tutorial: tutState,
     name: curChar.name, look, playMs: Math.round(playMs), map, pos, codex: [...codex], elite: 0, waypoints: [...waypoints], raid: raidSave(), ...abyssSave(), dgx: dgxSave(),
-    dungeonBest: { ...dungeonBest }, ...setsSave(), ...exchangeSave(), skillbook: skillBook.save(), ...gearSetsSave(), ...paragonSave(), ...achSave(), ...nextSave(), mapStats: mapStatsSave(), wboss: wbSave(), ex: exSave(), rep: repSave(), runewords: runeWordsSave(), spirits: spiritsSave(), ...tp };
+    dungeonBest: { ...dungeonBest }, ...setsSave(), ...exchangeSave(), skillbook: skillBook.save(), ...slotKeySave(), ...gearSetsSave(), ...paragonSave(), ...achSave(), ...nextSave(), mapStats: mapStatsSave(), wboss: wbSave(), ex: exSave(), rep: repSave(), runewords: runeWordsSave(), spirits: spiritsSave(), ...tp };
   // v0.9.7 DLC 框架：已注册的包写自己的 dlc.<id>；读档时本版本不认识的字段（其它包的 dlc、封存列表、停放位置、未来版本字段）原样写回
   const mine: Record<string, unknown> = {};
   for (const p of packs()) if (p.saveData) mine[p.id] = p.saveData();
@@ -1022,6 +1023,7 @@ function load() {
   runeWordsLoad(s?.runewords);   // v0.7.4
   spiritsLoad(s?.spirits);   // v0.7.6
   skillBook.load(s?.skillbook); skill4Check(false); equipFromBook(); SLOT_IDS.forEach(slot => loadout.resetCooldown(slot));   // v0.6.8：技能书
+  slotKeyLoad(s as never);   // 11-27 hud2keys：钟纹装在技能格几；旧档第 8 格装着的退回行囊（内容包 loadData 之后）
   if (!s) {
     playMs = 0;
     inventory.load({ gold: 0, bag: [], equipped: {}, stacks: { potion_s: 3 } });
@@ -1528,10 +1530,10 @@ window.addEventListener('keydown', e => {
   if (!anyPanelOpen() && classExtKey(k)) return;   // v1.0.6 内容包职业的专属键（本体职业没有运行时 = false）
   if (k === 't' && !anyPanelOpen()) extKeyUse();   // v1.1.1 扩展按键（第 7 键；没有包 / 未解锁 = 什么都不做）
   if (k === ' ' || k === 'j') { holdBasic = true; tryCast('basic'); e.preventDefault(); }
-  if (k === '1') tryCast('skill1');
-  if (k === '2') tryCast('skill2');
-  if (k === '3') tryCast('skill3');
-  if (k === '4') tryCast('skill4');   // v0.7.8：25 级第 4 技能槽
+  if (k === '1' && !slotCastKey('skill1')) tryCast('skill1');
+  if (k === '2' && !slotCastKey('skill2')) tryCast('skill2');
+  if (k === '3' && !slotCastKey('skill3')) tryCast('skill3');
+  if (k === '4' && !slotCastKey('skill4')) tryCast('skill4');   // v0.7.8：25 级第 4 技能槽
   if (k === 'r') tryCast('ultimate');
   if (k === 'b') togglePanel('bag');
   if (k === 'c') togglePanel('char');
@@ -1543,7 +1545,7 @@ window.addEventListener('keydown', e => {
   if (k === 'm') { if (zone === 'raid' || zone === 'dungeon' || packDungeonHere()) toggleRaidMap(); else toggleWorldMap(); }   // v0.9.3i 营地副本区的副本也用副本地图
   if (k === 'q') usePotion();
   if (k === 'h') startRecall();
-  if (k === 'f') { if (cls.id === 'alchemy') alchemySmoke(); else chronoRewind(); }   // F：时砂行者 回溯 / 炼金投弹手 推进烟雾
+  if (k === 'f') { if (cls.id === 'alchemy') alchemySmoke(); else if (cls.id === 'chrono' || !hud2On('hud2keys')) chronoRewind(); else if (!anyPanelOpen()) extKeyUse(); }   // F：时砂行者 回溯 / 炼金投弹手 推进烟雾；11-27 hud2keys：本体职业没有 F 时 = 原 T 扩展键（T 仍是不显示的兼容键）
   if (k === 'g' && !anyPanelOpen()) slotKeyUse();   // v1.2.15 第 8 技能格（格子空 = 什么都不做；副本攻略改到副本 HUD「攻略」按钮 / 副本地图）
   if (k === 'shift') { tryDodge(); e.preventDefault(); }
   if (k === 'v' && !anyPanelOpen()) bellBurstKey();   // 11-25 钟鸣爆发（回响满 5 层；?off=bellbeat / bellburst 时什么都不做）
@@ -2472,7 +2474,7 @@ async function boot() {
     audio, player, enemies, quests, inventory, get tree() { return tree; }, progression, loadout, get target() { return target; }, set target(v: Enemy | null) { target = v; },
     wbDebug, wbSpawnNow, wbHud, wbState, wbClock, exDebug, exState, exClock, exInteract, repState, repClock, repAdd, repBuy, repTier, repPts, dynDebug, dynStart, dynForceNext, wxState, wxForce,
     get zone() { return zone; }, get boss() { return boss; }, get dungeonRun() { return dungeonRun; }, tryCast, get projectiles() { return projectiles; }, enterDungeon, leaveDungeon, openDialog, currentInteractable,
-    rm3dDebug, altarDebug, buffHudDebug, buffTipDebug, buffDemo, slotKeyState, slotKeyUse, slotEquip, buffIconsOf: (u: never, w: never) => iconsOf(u, w), wm3dDebug, wmPoiAct, openAltarFromMap, altarLocate, altarState, whereDrops: (k: string) => whereDrops(k, LOOT_DATA, cls.id).map(w => w.src.id), abyDarkShow, abyDarkSel, get mainSkipped() { return mainSkipped; },
+    rm3dDebug, altarDebug, buffHudDebug, buffTipDebug, buffDemo, slotKeyState, slotKeyUse, slotEquip, slotKeyLoad, slotCastKey, buffIconsOf: (u: never, w: never) => iconsOf(u, w), wm3dDebug, wmPoiAct, openAltarFromMap, altarLocate, altarState, whereDrops: (k: string) => whereDrops(k, LOOT_DATA, cls.id).map(w => w.src.id), abyDarkShow, abyDarkSel, get mainSkipped() { return mainSkipped; },
     packsDebug: () => ({ packs: packs().map(p => p.id), maxLevel: progression.maxLevel, level: progression.level, savedLevel: progression.savedLevel, held: progression.held, packFix, sealed: (loadedSave as PackGameSave | null)?.packSealed ?? null, park: (loadedSave as PackGameSave | null)?.packPark ?? null }),   // v0.9.7
     introDebug, introOpen, introSync, renderChapter, get cls() { return cls; }, gen, paragon, paragonGainXp, refreshTalentPoints, talentPointsTotal, resDebug, enterAbyss, enterStory, storyActive, storyDone, showEnding, closeEnding, endingOpen, enterWeekly, weeklyDebug, weeklySetNow, abyPick, abyssDebug, abyssKillAll, openAbyss, get abyssPending() { return abyssPending(); }, get talentPage() { return talentPage; }, switchTalentPage, applyGearSet, saveGearSet, gearSetsDebug, achDebug, achCheck, ach: ACH_, nextDebug, milestoneCheck, showLesson: (lv: number) => { const l = LESSONS.find(x => x.lv === lv); if (l) showLesson(l); }, openNext, lessonOnLevel, spiritDebug, spiritOnKill, openSpirits, get spirits() { return SPIRITS_; }, get res() { return RES; }, awakenDebug, awakenBossKill, openAwaken, chronoDebug, chronoRewind, chronoMark, chrono, classExtDebug, alchemyDebug, alchemySmoke, alchemy, renderTalents, get lastNotices() { return lastNotices; }, selectTalent: (id: string) => { talSel = tree.node(id) ?? null; renderTalents(); }, bakeStats, renderChar, charSheet, get charSel() { return charSel; }, get layout() { return layout.id; }, get layoutObj() { return layout; }, wildDef: (id: WildId) => WILD[id], dmSelect, dmTeleport, dmView, forge, shop, openShop, openScholar, setRaidDarkChance, setAncientChance, raidEndgameDrop, abyDarkTake, raidEntry, raidLoad, raidSave, raidPropsDebug, dgxDebug, dgxPick, dgxAct, dgxForceAnomaly, dgxChoose, rescueForce, rescueDebug, rescueAlly, ensureHd, hdAvailable, openTravel, usePotion, startGame, renderShop, get bossBrain() { return bossBrain; },
     setShopTab: (t: ShopTab, sel: string | null = null) => { shopTab = t; shopSel = sel; renderShop(); },

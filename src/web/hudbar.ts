@@ -57,6 +57,7 @@ import { wbHud } from './worldboss';
 import { packBossHud } from './packboss';
 import { bindBuffHud, updateBuffHud } from './buffhud';
 import { hud2InteractHtml } from './hud2';   // 11-27 新 HUD（?off=hud2）
+import { slotPaintBound, slotCastKey, slotBoundTip } from './slotkey';   // 11-27 hud2keys：钟纹装进技能格 1–4
 import type { Ctx } from './main';
 import { bindRuneHud, updateOrbs, skillRuneHtml, setSweep, ensureRune, updateBossTicks, demoBoss } from './runehud';
 
@@ -281,6 +282,7 @@ export function updateHUD() {
   updateBuffHud(db ? null : (hb ?? null) as never, bf.style.display === 'block', tf.style.display === 'block' ? CX.target as never : null);   // v1.2.13 BUFF / DEBUFF
   for (const s of skillEls) {
     if (s.slot === 'skill4') { const on = CX.progression.level >= SKILL4_LEVEL; s.el.style.display = on ? '' : 'none'; if (!on) continue; }   // v0.7.8：25 级开放
+    if (slotPaintBound(s)) continue;   // 11-27 hud2keys：这一格装着钟纹（没装 / 开关关 = false）
     const pre = CX.loadout.preview(s.slot, CX.ctx());
     if (!pre) continue;
     const left = CX.loadout.cooldownLeft(s.slot, CX.T);
@@ -378,13 +380,13 @@ export function bindHudBar(__ctx: Ctx) {
   skillEls = SLOT_IDS.map(slot => {
   const el = CX.$(`sk-${slot}`);
   el.innerHTML = `<div class="ic"></div><div class="cd"></div><div class="cdt"></div><div class="key">${CX.isTouch ? '' : SKILL_KEYS[slot]}</div><div class="nm"></div>${skillRuneHtml()}`;
-  el.addEventListener('mouseenter', ev => showTip(skillTip(slot), ev));
+  el.addEventListener('mouseenter', ev => showTip(slotBoundTip(slot) ?? skillTip(slot), ev));
   el.addEventListener('mouseleave', hideTip);
   let press = 0;
   const down = (ev: Event) => {
-    ev.preventDefault(); ev.stopPropagation(); if (slot === 'basic') CX.holdBasic = true; CX.tryCast(slot);
+    ev.preventDefault(); ev.stopPropagation(); if (slot === 'basic') CX.holdBasic = true; if (!slotCastKey(slot)) CX.tryCast(slot);
     // 触屏：长按 0.45 秒在按钮旁显示技能说明，松手消失
-    if (ev.type === 'touchstart') { clearTimeout(press); press = window.setTimeout(() => { const r = el.getBoundingClientRect(); showTip(skillTip(slot), { clientX: Math.max(8, r.left - 300), clientY: r.top }, true); }, 450); }
+    if (ev.type === 'touchstart') { clearTimeout(press); press = window.setTimeout(() => { const r = el.getBoundingClientRect(); showTip(slotBoundTip(slot) ?? skillTip(slot), { clientX: Math.max(8, r.left - 300), clientY: r.top }, true); }, 450); }
   };
   el.addEventListener('touchstart', down, { passive: false });
   el.addEventListener('mousedown', down);
