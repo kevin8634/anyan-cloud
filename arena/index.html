@@ -79,6 +79,11 @@ body.h2boss #bell-hud .bh-m.h2ic svg{width:100%;height:100%;display:block}
 body.h2boss #bell-hud .bh-m.h2ic.soft{width:15px;height:15px;margin:-7.5px 0 0 -7.5px;color:rgba(226,196,127,.55)}
 body.h2boss #bell-hud .bh-m.h2ic.dim{width:1px;height:7px;margin:-3.5px 0 0 0;background:rgba(201,164,92,.4)}
 body.h2boss #bell-hud .bh-m.h2ic.arm{color:#f3dc9c}body.h2boss #bell-hud .bh-m.h2ic.hit{color:#fff4d6}body.h2boss #bell-hud .bh-m.h2ic.past{opacity:.35}
+/* 11-27 出招图标深色圆底（同游戏 hud2icon；?off=hud2icon 回上面的淡图标） */
+body.h2boss.h2ic2 #bell-hud .bh-m.h2ic:not(.dim){box-sizing:border-box;border-radius:50%;background:rgba(10,8,6,.72);box-shadow:0 0 0 1px rgba(138,106,50,.95);filter:none;opacity:1}
+body.h2boss.h2ic2 #bell-hud .bh-m.h2ic.soft{width:28px;height:28px;margin:-14px 0 0 -14px;padding:4px;color:rgba(232,210,154,.95)}
+body.h2boss.h2ic2 #bell-hud .bh-m.h2ic[data-ic=mech]{width:34px;height:34px;margin:-17px 0 0 -17px;padding:5px;color:#f6e2a8;box-shadow:0 0 0 1px rgba(170,134,66,1)}
+body.h2boss.h2ic2 #bell-hud .bh-m.h2ic.arm{color:#fff0c4}body.h2boss.h2ic2 #bell-hud .bh-m.h2ic.hit{color:#fffaf0;box-shadow:0 0 0 1px #e2c47f}body.h2boss.h2ic2 #bell-hud .bh-m.h2ic.past{opacity:.5}
 body.h2boss #bell-perfect{top:30%;font:500 36px/1 var(--h2-serif);letter-spacing:10px;color:#efe0b8;text-shadow:0 2px 8px rgba(0,0,0,.8)}
 body.h2boss #bell-perfect small{font:400 13px/1.6 var(--h2-serif);letter-spacing:3px;color:rgba(239,230,210,.8)}
 body.hud2 #h2-bell{display:block;position:fixed;right:360px;bottom:34px;width:48px;height:60px;z-index:6;cursor:pointer;color:rgba(201,164,92,.45);text-align:center}

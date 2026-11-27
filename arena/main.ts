@@ -32,6 +32,7 @@ const H2OFF = (Q.get('off') ?? '').split(',').map(x => x.trim());
 const H2 = !H2OFF.includes('hud2'), H2B = H2 && !H2OFF.includes('hud2boss'), H2R = H2 && !H2OFF.includes('hud2ring');
 if (H2) document.body.classList.add('hud2');
 if (H2B) document.body.classList.add('h2boss');
+if (H2B && !H2OFF.includes('hud2icon')) document.body.classList.add('h2ic2');   // 11-27 出招图标深色圆底（同游戏 ?off=hud2icon）
 const H2_ICON: Record<string, string> = {
   mech: '<svg viewBox="0 0 24 24"><path d="M12 3c.8 0 1.3.5 1.3 1.2v.6c3.2.7 5 3.4 5 7v4c0 1.4.8 2.5 2.2 3.5v1.1H3.5v-1.1C4.9 18.3 5.7 17.2 5.7 15.8v-4c0-3.6 1.8-6.3 5-7v-.6C10.7 3.5 11.2 3 12 3z" fill="currentColor"/></svg>',
   soft: '<svg viewBox="0 0 24 24"><path d="M4 18c5-1 11-5 15-13-1 6-5 12-13 15z" fill="currentColor"/></svg>',

@@ -178,6 +178,13 @@ html.hud2.h2boss:not(.phone) #bell-hud .bh-m.h2ic.dim{width:1px;height:7px;margi
 html.hud2.h2boss:not(.phone) #bell-hud .bh-m.h2ic.arm{color:#f3dc9c}
 html.hud2.h2boss:not(.phone) #bell-hud .bh-m.h2ic.hit{color:#fff4d6}
 html.hud2.h2boss:not(.phone) #bell-hud .bh-m.h2ic.past{opacity:.35}
+/* 11-27 出招图标加深色圆底（子开关 hud2icon，关 = 上面的淡图标）：轻攻击弧斩 28px 圆底 / 20px 图标，重击·机制钟 34px 圆底 / 24px 图标、更亮，全部不透明度 ≥ 0.9 */
+html.hud2.h2boss.h2ic2:not(.phone) #bell-hud .bh-m.h2ic:not(.dim){box-sizing:border-box;border-radius:50%;background:rgba(10,8,6,.72);box-shadow:0 0 0 1px rgba(138,106,50,.95);filter:none;opacity:1}
+html.hud2.h2boss.h2ic2:not(.phone) #bell-hud .bh-m.h2ic.soft{width:28px;height:28px;margin:-14px 0 0 -14px;padding:4px;color:rgba(232,210,154,.95)}
+html.hud2.h2boss.h2ic2:not(.phone) #bell-hud .bh-m.h2ic[data-ic=mech]{width:34px;height:34px;margin:-17px 0 0 -17px;padding:5px;color:#f6e2a8;box-shadow:0 0 0 1px rgba(170,134,66,1)}
+html.hud2.h2boss.h2ic2:not(.phone) #bell-hud .bh-m.h2ic.arm{color:#fff0c4}
+html.hud2.h2boss.h2ic2:not(.phone) #bell-hud .bh-m.h2ic.hit{color:#fffaf0;box-shadow:0 0 0 1px #e2c47f}
+html.hud2.h2boss.h2ic2:not(.phone) #bell-hud .bh-m.h2ic.past{opacity:.5}
 html.hud2.h2boss:not(.phone) #yell{top:calc(178px + var(--sat))}   /* 首领喊话原在 15% 高，会压住节拍轴，挪到节拍轴下方 */
 html.hud2.h2boss:not(.phone) #bell-perfect{top:30%;font:500 36px/1 var(--h2-serif);letter-spacing:10px;color:#efe0b8;text-shadow:0 2px 8px rgba(0,0,0,.8)}
 html.hud2.h2boss:not(.phone) #bell-perfect small{font:400 13px/1.6 var(--h2-serif);letter-spacing:3px;color:rgba(239,230,210,.8)}

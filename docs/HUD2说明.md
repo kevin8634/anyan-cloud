@@ -53,8 +53,9 @@
 | `?off=hud2compass` | 不要罗盘条，回旧小地图 |
 | `?off=hud2keys` | 回旧按键：G 第 8 格、T 扩展键、F 只给职业 |
 | `?off=hud2ring` | 金环上不画回响弧 / 冷却弧 |
+| `?off=hud2icon` | 节拍轴出招图标回到原来的淡样式（默认：每个出招图标带深色半透明圆底 + 暗古金细描边；轻攻击弧斩 20px、重击 / 机制钟 24px 且更亮） |
 
-可以用逗号组合，也可以写进 `localStorage.darkrock_cine_off`。训练场认 `hud2` / `hud2boss` / `hud2ring`。
+可以用逗号组合，也可以写进 `localStorage.darkrock_cine_off`。训练场认 `hud2` / `hud2boss` / `hud2ring` / `hud2icon`。
 
 ## 5. 存档迁移
 

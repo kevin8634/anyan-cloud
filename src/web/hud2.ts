@@ -50,6 +50,7 @@ export function bindHud2(c: Ctx) {
   bell.addEventListener('pointerdown', e => { e.stopPropagation(); e.preventDefault(); bellBurstKey(); });
   document.getElementById('skillbar')?.appendChild(bell);
   if (hud2On('hud2boss')) root.classList.add('h2boss');   // 首领条放顶部 + 节拍轴（样式在上面；逻辑在 bellbeat.ts hudFrame）
+  if (hud2On('hud2boss') && hud2On('hud2icon')) root.classList.add('h2ic2');   // 节拍轴出招图标加深色圆底、放大（?off=hud2icon 回淡图标）
   // 顶部罗盘条（hud2compass；首领战时让给首领条）
   if (hud2On('hud2compass')) {
     root.classList.add('h2cmp');
