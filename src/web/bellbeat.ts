@@ -423,6 +423,9 @@ export function skillFeelKnockback(s: ResolvedSkill, orig: number | undefined): 
   return ext?.knockback ?? orig ?? 0;
 }
 
+/** 11-27 hud2：钟 V 的显示状态（on = 爆发可用；active = 正在打钟鸣首领；没有在打 = 回响 0、不发光） */
+export function bellHudState() { return { on: BELL.on && bellOn('burst'), active: !!fight, echo: fight?.echo ?? 0, max: BELL_RULES.echoMax, ready: !!fight?.burstReady }; }
+
 /** V 键 / 回响格上的按钮 */
 export function bellBurstKey(): boolean {
   if (!BELL.on || !fight || !CX.player?.alive) return false;

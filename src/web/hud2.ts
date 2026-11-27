@@ -1,0 +1,92 @@
+// ========== 11-27 新 HUD「hud2」：极简电影感 + 节拍中枢（Rhett 11-27 批准；?off=hud2 回旧 HUD） ==========
+// 视觉：细线、米白 + 暗古金、半透明暗渐变、衬线字（只用系统里已有的宋 / 明体与 Georgia，不加外网字体，离线可用）、大量留白、不画厚框。
+// 全屏只有「钟 V」（钟鸣爆发）满层时发光。
+// 做法：尽量给旧 HUD 的元素换样式（技能格 / 药水 / 头像框 / 任务追踪 / 通知 / 交互提示照旧由原模块刷新、原事件照旧），
+//   只新建旧 HUD 没有的东西：左下细条（翻滚 / 资源）、底边经验线、钟 V、左上图标带容器。
+// 布局只作用于电脑（html.hud2:not(.phone)）；手机的触屏按键布局不动（按键改动 hud2keys 两边都生效）。
+// 子块：罗盘条（hud2compass）、首领条 + 节拍轴（hud2boss，bellbeat.ts）、按键（hud2keys）、金环弧（hud2ring，bellbeat.ts）。
+import type { Ctx } from './main';
+import { hud2On } from './hud2flag';
+import { bellHudState, bellBurstKey } from './bellbeat';
+import { res } from './reshud';
+import { resDef, resMax } from '../core/Resource';
+import { HUD2_CSS as CSS, BELL_SVG } from './hud2css';
+
+let CX!: Ctx;
+let on = false;
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, id: string, html = ''): HTMLElementTagNameMap[K] { const e = document.createElement(tag); e.id = id; e.innerHTML = html; return e; }
+let dg: HTMLElement | null = null, rs: HTMLElement | null = null, expFill: HTMLElement | null = null, expTxt: HTMLElement | null = null, bell: HTMLElement | null = null, pips: HTMLElement[] = [];
+let acc = 0;
+const last: Record<string, string> = {};
+const put = (k: string, v: string, f: (v: string) => void) => { if (last[k] !== v) { last[k] = v; f(v); } };
+
+export function bindHud2(c: Ctx) {
+  CX = c;
+  on = hud2On();
+  if (!on) return;
+  const root = document.documentElement;
+  root.classList.add('hud2');
+  const st = document.createElement('style'); st.id = 'hud2-css'; st.textContent = CSS; document.head.appendChild(st);
+  // 左下：旧头像框里的经验条藏起来（经验改到底边细线），血条下面加翻滚 / 资源两条
+  const xp = document.getElementById('pf-xp')?.parentElement; xp?.classList.add('h2-xp');
+  const hp = document.getElementById('pf-hp')?.parentElement;
+  dg = el('div', 'h2-dg', '<i></i>'); dg.className = 'h2b'; dg.title = '翻滚（Shift）';
+  rs = el('div', 'h2-rs', '<i></i>'); rs.className = 'h2b';
+  if (hp) hp.after(dg, rs);
+  // 底边经验线
+  const exp = el('div', 'h2-exp', '<span>EXP</span><div class="ln"><i></i></div><span class="t"></span>');
+  document.body.appendChild(exp); expFill = exp.querySelector('.ln i'); expTxt = exp.querySelector('.t');
+  // 钟 V：技能簇上方
+  bell = el('div', 'h2-bell', `<div class="pips"></div>${BELL_SVG}<span class="k">V</span>`);
+  bell.title = '钟鸣爆发（V）：在首领出招的钟铃拍上翻滚 / 重击积满 5 层回响后释放';
+  bell.addEventListener('pointerdown', e => { e.stopPropagation(); e.preventDefault(); bellBurstKey(); });
+  document.getElementById('skillbar')?.appendChild(bell);
+  // 左上图标带：增益 / 减益行 + 状态条（耐久等）
+  const band = el('div', 'h2-band');
+  document.body.appendChild(band);
+  const pfb = document.getElementById('pf-buffs'), sh = document.getElementById('status-hud');
+  if (pfb) band.appendChild(pfb);
+  if (sh) band.appendChild(sh);
+}
+
+/** 主循环每帧（updateHUD 之后）：约 20 次 / 秒写数值，只在变化时写 DOM */
+export function hud2Frame(dt: number) {
+  if (!on || !CX?.started || !CX.player) return;
+  if ((acc += dt) < 0.05) return;
+  acc = 0;
+  const root = document.documentElement;
+  // 翻滚条：冷却走完 = 满
+  const dcd = CX.dodge.cooldown, dleft = CX.dodge.cooldownLeft(CX.T);
+  put('dg', (dcd > 0 ? 1 - Math.max(0, dleft) / dcd : 1).toFixed(3), v => { if (dg) (dg.firstChild as HTMLElement).style.width = `${+v * 100}%`; });
+  // 资源条：怒气 / 奥能 / 连击点 / 反应热度…
+  const d = resDef(res), mx = resMax(res);
+  put('rs', (res.value / Math.max(1e-6, mx)).toFixed(3), v => { if (rs) (rs.firstChild as HTMLElement).style.width = `${Math.max(0, Math.min(1, +v)) * 100}%`; });
+  put('rc', `${d.color}|${d.name}`, () => { if (rs) { rs.style.setProperty('--rc', d.color); rs.title = d.name; } });
+  // 经验线
+  const pg = CX.progression, maxed = pg.level >= pg.maxLevel, xk = maxed ? 1 : pg.xp / Math.max(1, pg.xpToNext());
+  put('xk', xk.toFixed(4), v => { if (expFill) expFill.style.width = `${+v * 100}%`; });
+  put('xt', maxed ? '满级' : `${pg.xp} / ${pg.xpToNext()}`, v => { if (expTxt) expTxt.textContent = v; });
+  // 第 4 技能没开放时，1–3 往右靠
+  put('no4', String(pg.level < 25 || document.getElementById('sk-skill4')?.style.display === 'none'), v => root.classList.toggle('h2-no4', v === 'true'));
+  // 职业自带 F（时砂回溯 / 炼金烟雾）时，内容包扩展键的小格挪开、不标 F（它仍可点，T 是不显示的兼容键）
+  put('fcls', String(CX.cls.id === 'chrono' || CX.cls.id === 'alchemy'), v => root.classList.toggle('h2-fcls', v === 'true'));
+  // 钟 V：未满层暗、满层发光（回响 5 颗小菱形）
+  const b = bellHudState();
+  put('bell', `${b.on}|${b.active}|${b.echo}|${b.max}|${b.ready}`, () => {
+    if (!bell) return;
+    bell.style.display = b.on ? '' : 'none';
+    const box = bell.querySelector('.pips') as HTMLElement;
+    if (pips.length !== b.max) { box.innerHTML = ''; pips = Array.from({ length: b.max }, () => { const i = document.createElement('i'); box.appendChild(i); return i; }); }
+    pips.forEach((p, i) => p.classList.toggle('on', i < b.echo));
+    bell.classList.toggle('act', b.active);
+    bell.classList.toggle('full', b.ready);
+  });
+}
+
+/** 交互提示的内容：hud2 = 「[E] 调查」换成按键框 + 文字（触屏没有按键框） */
+export function hud2InteractHtml(label: string, touch: boolean): string | null {
+  if (!on) return null;
+  const esc = label.replace(/[&<>]/g, c => c === '&' ? '&amp;' : c === '<' ? '&lt;' : '&gt;');
+  return `${touch ? '' : '<kbd>E</kbd>'}${esc}`;
+}
+export const hud2Debug = () => ({ on, root: document.documentElement.classList.contains('hud2'), last: { ...last } });

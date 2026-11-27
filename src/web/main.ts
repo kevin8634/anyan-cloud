@@ -181,6 +181,7 @@ import { bindRegional, regionalUpdate, regionalOnZone, repSave, repLoad, repOnQu
 import { bindExplore, exBuild, exShow, exUpdate, exSave, exLoad, exNoteCast, sprintMul, exDebug, exState, exClock, exInteract } from './explore';
 import { wbSoulCheck } from './worldboss';
 import { bindPackBoss, packBossHud } from './packboss';
+import { bindHud2, hud2Frame } from './hud2';   // 11-27 新 HUD「hud2」（?off=hud2 回旧 HUD）
 import { bindBellBeat, bellTick, bellOnDodge, bellBurstKey, bellBlurFrame, bellCamFrame } from './bellbeat';   // 11-25 钟鸣节拍战（?off=bellbeat 全关）
 import { bindPackDungeon, packDungeonUpdate, packDungeonHere, enterPackDungeon, packDungeonEntry, packDungeonEnd, packDungeonState, packDungeonUnits, packDungeons } from './packdungeon';   // v1.2.16 内容包小副本
 import { bindPackRt, packEvent } from './packrt';   // v1.1.1 内容包战斗运行时
@@ -1165,6 +1166,7 @@ bindSmith(C);   // → smith.ts（v0.5 C：锁定 / 批量分解 / 兑换）
 bindEnemies(C);   // → enemies.ts
 bindWorldBoss(C);   // → worldboss.ts（v0.9.3d）
 bindPackBoss(C);   // → packboss.ts（v1.1.0 内容包首领）
+bindHud2(C);   // → hud2.ts（11-27 新 HUD：极简电影感 + 节拍中枢；?off=hud2 不做任何事）
 bindBellBeat(C);   // → bellbeat.ts（11-25 钟鸣节拍战：HUD / 金环 / 钟声 / 判定 / 爆发）
 bindPackDungeon(C);   // → packdungeon.ts（v1.2.16 内容包小副本）
 bindExtKey(C);   // → extkey.ts（v1.1.1 扩展按键）
@@ -2187,6 +2189,7 @@ function step(nowMs: number, forced: boolean) {
     playMs += rawDt * 1000;
     saveTimer += rawDt; if (saveTimer > 30) { saveTimer = 0; save(); }   // 自动保存：每 30 秒
     updateHUD();
+    hud2Frame(rawDt);   // 11-27 新 HUD（?off=hud2 = 直接返回）
     if ($('worldmap').style.display === 'flex') { wmTimer -= rawDt; if (wmTimer <= 0) { wmTimer = 0.5; renderWorldMap(); } }
     if ($('raidmap').style.display === 'flex') { wmTimer -= rawDt; if (wmTimer <= 0) { wmTimer = 0.5; renderRaidMap(); } }
     rm3dFrame(rawDt, $('raidmap').style.display === 'flex');   // v0.9.6f 3D 副本浮岛：面板开着才渲染，关掉即释放

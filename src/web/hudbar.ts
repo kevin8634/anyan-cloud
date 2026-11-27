@@ -56,6 +56,7 @@ import { alchemyTipLine } from './alchemy';
 import { wbHud } from './worldboss';
 import { packBossHud } from './packboss';
 import { bindBuffHud, updateBuffHud } from './buffhud';
+import { hud2InteractHtml } from './hud2';   // 11-27 新 HUD（?off=hud2）
 import type { Ctx } from './main';
 import { bindRuneHud, updateOrbs, skillRuneHtml, setSweep, ensureRune, updateBossTicks, demoBoss } from './runehud';
 
@@ -313,7 +314,7 @@ export function updateHUD() {
   const it = CX.currentInteractable();
   const ib = CX.$('interact');
   ib.style.display = it && CX.player.alive ? 'block' : 'none';
-  if (it) CX.setText('interact', `${CX.isTouch ? '' : '[E] '}${it.label}`);
+  if (it) { const h2 = hud2InteractHtml(it.label, CX.isTouch); if (h2 === null) CX.setText('interact', `${CX.isTouch ? '' : '[E] '}${it.label}`); else if (ib.dataset.h2 !== h2) { ib.dataset.h2 = h2; ib.innerHTML = h2; } }   // 11-27 hud2：按键框 + 文字
   CX.renderTracker();
 }
 
