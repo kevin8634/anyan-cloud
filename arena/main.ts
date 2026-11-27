@@ -26,6 +26,17 @@ import { WORLD_BOSSES } from '../src/data/world_bosses';
 
 const Q = new URLSearchParams(location.search);
 bellFlagsFromOff(Q.get('off') ?? '');
+// 11-27 新 HUD「hud2」（同游戏 src/web/hud2*.ts；?off=hud2 回旧 HUD，子开关 hud2boss / hud2ring）：首领条放顶部 + 节拍轴紧贴下方（判定线居中、右往左流、出招图标）、
+//   钟 V（回响 5 颗小菱形，满层发光）、金环上的回响 5 段弧 + 右键重击冷却弧。训练场不能引用 src/web，样式在 arena/index.html 里另写一份同款。
+const H2OFF = (Q.get('off') ?? '').split(',').map(x => x.trim());
+const H2 = !H2OFF.includes('hud2'), H2B = H2 && !H2OFF.includes('hud2boss'), H2R = H2 && !H2OFF.includes('hud2ring');
+if (H2) document.body.classList.add('hud2');
+if (H2B) document.body.classList.add('h2boss');
+const H2_ICON: Record<string, string> = {
+  mech: '<svg viewBox="0 0 24 24"><path d="M12 3c.8 0 1.3.5 1.3 1.2v.6c3.2.7 5 3.4 5 7v4c0 1.4.8 2.5 2.2 3.5v1.1H3.5v-1.1C4.9 18.3 5.7 17.2 5.7 15.8v-4c0-3.6 1.8-6.3 5-7v-.6C10.7 3.5 11.2 3 12 3z" fill="currentColor"/></svg>',
+  soft: '<svg viewBox="0 0 24 24"><path d="M4 18c5-1 11-5 15-13-1 6-5 12-13 15z" fill="currentColor"/></svg>',
+  dim: '',
+};
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
 // ---------------------------------------------------------------- 首领清单（44 条节拍表）
@@ -184,14 +195,15 @@ function bell(tn: BellTone, gain: number, dur: number, pitch = 1) {
 const thud = (g = 0.15) => tone(90, 0.12, g, 0.002);
 
 // ---------------------------------------------------------------- HUD（web/bellbeat.ts 同款：底部钟铃时间轴 + 回响 5 格 + PERFECT）
-const HORIZON = 2.4, J = 0.16;
+const HORIZON = 2.4, J = H2B ? 0.5 : 0.16;   // 11-27 hud2boss：判定线居中
 const hud = { root: $('bell-hud'), track: $('bh-track'), win: $('bh-win'), info: $('bh-info'), perfect: $('bell-perfect'), btn: $('bh-btn'), cells: [] as HTMLElement[], marks: [] as HTMLElement[] };
 { const row = $('bh-row'); for (let i = 0; i < BELL_RULES.echoMax; i++) { const c = document.createElement('div'); c.className = 'bh-c'; row.insertBefore(c, hud.btn); hud.cells.push(c); }
-  for (let i = 0; i < 16; i++) { const m = document.createElement('div'); m.className = 'bh-m'; m.style.display = 'none'; hud.track.appendChild(m); hud.marks.push(m); }
+  for (let i = 0; i < (H2B ? 28 : 16); i++) { const m = document.createElement('div'); m.className = 'bh-m'; m.style.display = 'none'; hud.track.appendChild(m); hud.marks.push(m); }
   hud.btn.addEventListener('pointerdown', e => { e.stopPropagation(); e.preventDefault(); doBurst(); }); }
 const cwMarks: HTMLElement[] = [];
 for (let i = 0; i < 8; i++) { const m = document.createElement('div'); m.className = 'bh-cw'; m.style.display = 'none'; hud.track.appendChild(m); cwMarks.push(m); }
 function hudFrame() {
+  h2Frame();
   if (!fight || !bellOn('hud')) { hud.root.style.display = 'none'; return; }
   hud.root.style.display = 'block';
   const c = fight.clock, t = c.t, W = hud.track.clientWidth || 440;
@@ -199,7 +211,7 @@ function hudFrame() {
   hud.win.style.width = `${Math.max(4, (fight.windowMs / 1000) / H * W * (1 - J))}px`;
   // 只判定出招拍（?off=bellcueonly 关）：判定拍 = 钟铃，空拍弱化成小点（同 web/bellbeat.ts）
   const cueOnly = bellOn('cueonly');
-  const beats = c.beats(t - 0.25, t + H), armT = c.period * cueLeadBeats();
+  const beats = c.beats(t - (H2B ? H : 0.25), t + H), armT = c.period * cueLeadBeats();   // hud2boss：判定线左边也看得到刚过去的拍
   hud.marks.forEach((m, i) => {
     const b = beats[i]; if (!b) { m.style.display = 'none'; return; }
     const x = J + (b.time - t) / H * (1 - J);
@@ -208,6 +220,7 @@ function hudFrame() {
     const cue = !cueOnly || c.isCue(b.time);
     const soft = cue && cueOnly && c.isSoft(b.time);   // 11-26 近战软拍（?off=bellmeleesoft）：更小更淡，不脉动（同 web/bellbeat.ts）
     m.className = !cue ? 'bh-m dim' : soft ? `bh-m soft${b.time - t <= armT && b.time > t ? ' arm' : ''}${Math.abs(b.time - t) * 1000 <= fight!.windowMs / 2 ? ' hit' : ''}` : `bh-m${b.accent || cueOnly ? ' ac' : ''}${cueOnly && b.time - t <= armT && b.time > t ? ' arm' : ''}${Math.abs(b.time - t) * 1000 <= fight!.windowMs / 2 ? ' hit' : ''}`;
+    if (H2B) { const k = !cue ? 'dim' : soft ? 'soft' : 'mech'; if (m.dataset.ic !== k) { m.dataset.ic = k; m.innerHTML = H2_ICON[k]; } m.classList.add('h2ic'); if (b.time < t - fight!.windowMs / 2000) m.classList.add('past'); }
   });
   // Castwright：即将触发的 hitFeel 段（青 = 普通段，金框 = 节拍判定点）画在同一条拍轴上
   const pend = cw.pending();
@@ -221,6 +234,18 @@ function hudFrame() {
   hud.cells.forEach((cell, i) => { cell.classList.toggle('on', i < fight!.echo); cell.style.display = bellOn('burst') ? '' : 'none'; });
   hud.root.classList.toggle('full', fight.burstReady);
   const info = `${c.bpm} BPM · ±${fight.windowMs / 2}ms`; if (hud.info.textContent !== info) hud.info.textContent = info;
+}
+/** 11-27 hud2：顶部首领名 + 细血条、钟 V（回响 5 颗小菱形，满层发光） */
+const h2 = { boss: $('h2-boss'), name: $('h2-bname'), hp: $('h2-bhp'), bell: $('h2-bell'), pips: [] as HTMLElement[] };
+if (H2) { const box = h2.bell.querySelector('.pips') as HTMLElement; for (let i = 0; i < BELL_RULES.echoMax; i++) { const e = document.createElement('i'); box.appendChild(e); h2.pips.push(e); } h2.bell.addEventListener('pointerdown', e => { e.stopPropagation(); e.preventDefault(); doBurst(); }); }
+function h2Frame() {
+  if (!H2) return;
+  h2.boss.style.display = H2B && boss ? 'block' : 'none';
+  if (H2B && boss) { const nm = entry.label; if (h2.name.textContent !== nm) h2.name.textContent = nm; h2.hp.style.width = `${Math.max(0, boss.hp / boss.maxHp) * 100}%`; }
+  const on = BELL.on && bellOn('burst');
+  h2.bell.style.display = on ? '' : 'none';
+  h2.pips.forEach((p, i) => p.classList.toggle('on', !!fight && i < fight.echo));
+  h2.bell.classList.toggle('act', !!fight); h2.bell.classList.toggle('full', !!fight?.burstReady);
 }
 function showPerfect(sub: string, soft = false) { const el = hud.perfect; el.innerHTML = `PERFECT<small>${sub}</small>`; el.classList.remove('go'); el.classList.toggle('soft', soft); void el.offsetWidth; el.classList.add('go'); }
 let toastT = 0;
@@ -255,6 +280,18 @@ function ringFrame() {
   const g = soft ? ringGSoft : ringGHard; if (ringO.geometry !== g) ringO.geometry = g;
   (ringO.material as THREE.MeshBasicMaterial).opacity = (near ? 1 : 0.25 + 0.55 * (1 - k)) * (soft ? 0.45 : 1);
   (ringI.material as THREE.MeshBasicMaterial).opacity = (near ? 0.9 : idle ? 0.12 : 0.3) * (soft ? 0.6 : 1);
+}
+
+// 11-27 hud2ring：金环外圈回响 5 段弧（亮几段 = 几层，满层全亮）+ 金环内侧右键重击冷却弧（剩余比例，走完消失）
+const arcEcho = Array.from({ length: BELL_RULES.echoMax }, (_, i) => { const N = BELL_RULES.echoMax, span = Math.PI * 2 / N, gap = 0.16; const m = new THREE.Mesh(new THREE.RingGeometry(0.76, 0.81, 24, 1, Math.PI / 2 - span * (i + 1) + gap / 2, span - gap), new THREE.MeshBasicMaterial({ color: GOLD, transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending })); m.rotation.x = -Math.PI / 2; m.renderOrder = 5; m.visible = false; scene.add(m); return m; });
+const arcHeavy = new THREE.Mesh(new THREE.RingGeometry(0.5, 0.54, 48), new THREE.MeshBasicMaterial({ color: GOLD2, transparent: true, opacity: 0.6, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending })); arcHeavy.rotation.x = -Math.PI / 2; arcHeavy.renderOrder = 5; arcHeavy.visible = false; scene.add(arcHeavy);
+let arcHeavyK = -1;
+function arcsFrame() {
+  const on = H2R && !!fight && bellOn('ring');
+  arcEcho.forEach((m, i) => { m.visible = on && bellOn('burst'); if (!m.visible) return; m.position.set(player.pos.x, 0.065, player.pos.z); (m.material as THREE.MeshBasicMaterial).opacity = fight!.burstReady ? 0.95 : i < fight!.echo ? 0.75 : 0.14; });
+  const k = H2R && P.heavyCd > 0 && heavyCd > 0 ? Math.min(1, heavyCd / P.heavyCd) : 0;
+  arcHeavy.visible = k > 0;
+  if (k > 0) { arcHeavy.position.set(player.pos.x, 0.066, player.pos.z); const q = Math.round(k * 48) / 48; if (q !== arcHeavyK) { arcHeavyK = q; arcHeavy.geometry.dispose(); arcHeavy.geometry = new THREE.RingGeometry(0.5, 0.54, 48, 1, Math.PI / 2, Math.max(0.02, Math.PI * 2 * q)); } }
 }
 
 // ---------------------------------------------------------------- 11-25 战斗特写（core/BellCam.ts；表现同 web/bellbeat.ts + web/radialblur.ts）
@@ -567,7 +604,7 @@ function frame(now: number) {
   camera.position.set(player.pos.x + (Math.random() - 0.5) * sh + feel.dirX * push, 15 + (Math.random() - 0.5) * sh, player.pos.z + 11 + (Math.random() - 0.5) * sh + feel.dirZ * push);
   camera.lookAt(player.pos.x + feel.dirX * push, 0.8, player.pos.z - 1 + feel.dirZ * push);
   burstCamFrame();   // 11-25 战斗特写 B
-  ringFrame(); hudFrame(); panelFrame(raw);
+  ringFrame(); arcsFrame(); hudFrame(); panelFrame(raw);
   // 11-25 战斗特写 A：径向模糊（中心 = 玩家胸口屏幕位置）
   const bk = blurOf(feel.slow, slowCurve);
   let bcx = 0.5, bcy = 0.5; if (bk > 0) { _pj.set(player.pos.x, 1.1, player.pos.z).project(camera); bcx = Math.min(0.85, Math.max(0.15, _pj.x * 0.5 + 0.5)); bcy = Math.min(0.85, Math.max(0.15, _pj.y * 0.5 + 0.5)); }
