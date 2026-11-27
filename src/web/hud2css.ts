@@ -123,6 +123,23 @@ ${P} #toast div.nt::before{left:12px;font-size:11px}
 ${P} #toast div.nt::after{display:none}
 ${P} #toast .nt-loot{border-left-color:#e2c47f}
 ${P} #toast .nt-warn{border-left-color:#b8483a}
+/* ---- 顶部罗盘条（探索时；hud2compass） ---- */
+#h2-compass{display:none}
+html.hud2.h2cmp:not(.phone) #minimap{display:none!important}
+html.hud2.h2cmp:not(.phone) #topbtns{top:calc(14px + var(--sat))}
+html.hud2.h2cmp:not(.phone) #quest-tracker{top:calc(var(--sat) + 78px * var(--ui))}
+html.hud2.h2cmp:not(.phone) #h2-compass.on{display:block;position:fixed;left:50%;top:calc(14px + var(--sat));width:560px;height:52px;margin-left:-280px;z-index:5;pointer-events:none;transform:scale(var(--ui));transform-origin:top center;font-family:var(--h2-serif)}
+#h2-compass .strip{position:absolute;left:0;right:0;top:0;height:30px;-webkit-mask:linear-gradient(90deg,transparent,#000 18%,#000 82%,transparent);mask:linear-gradient(90deg,transparent,#000 18%,#000 82%,transparent)}
+#h2-compass .strip::before{content:'';position:absolute;left:0;right:0;top:16px;height:1px;background:rgba(201,164,92,.55)}
+#h2-compass .lb{position:absolute;top:0;transform:translateX(-50%);font-size:13px;line-height:14px;color:rgba(239,230,210,.82);letter-spacing:1px;text-shadow:0 1px 3px #000}
+#h2-compass .lb.n{color:#e2c47f}
+#h2-compass .tk{position:absolute;top:13px;width:1px;height:7px;background:rgba(201,164,92,.5)}
+#h2-compass .tk.s{top:14px;height:4px;opacity:.6}
+#h2-compass .ob{position:absolute;top:8px;width:15px;height:15px;margin-left:-7.5px;transform:rotate(45deg);border:1px solid #e2c47f;background:rgba(20,14,8,.7)}
+#h2-compass .ob::after{content:'';position:absolute;inset:3px;background:#e2c47f}
+#h2-compass .ob.edge{opacity:.6}
+#h2-compass .d{position:absolute;top:32px;transform:translateX(-50%);font-size:12px;color:rgba(239,230,210,.75);white-space:nowrap;text-shadow:0 1px 3px #000;letter-spacing:.5px}
+#h2-compass .c{position:absolute;left:50%;top:22px;width:5px;height:5px;margin-left:-2.5px;transform:rotate(45deg);background:rgba(201,164,92,.7)}
 /* ---- 右上按钮：淡一档 ---- */
 ${P} #topbtns{opacity:.72}
 ${P} #topbtns .mbtn{filter:sepia(.25) saturate(.8)}

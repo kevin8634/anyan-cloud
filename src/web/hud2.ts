@@ -5,6 +5,7 @@
 //   只新建旧 HUD 没有的东西：左下细条（翻滚 / 资源）、底边经验线、钟 V、左上图标带容器。
 // 布局只作用于电脑（html.hud2:not(.phone)）；手机的触屏按键布局不动（按键改动 hud2keys 两边都生效）。
 // 子块：罗盘条（hud2compass）、首领条 + 节拍轴（hud2boss，bellbeat.ts）、按键（hud2keys）、金环弧（hud2ring，bellbeat.ts）。
+import * as THREE from 'three';
 import type { Ctx } from './main';
 import { hud2On } from './hud2flag';
 import { bellHudState, bellBurstKey } from './bellbeat';
@@ -16,6 +17,13 @@ let CX!: Ctx;
 let on = false;
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, id: string, html = ''): HTMLElementTagNameMap[K] { const e = document.createElement(tag); e.id = id; e.innerHTML = html; return e; }
 let dg: HTMLElement | null = null, rs: HTMLElement | null = null, expFill: HTMLElement | null = null, expTxt: HTMLElement | null = null, bell: HTMLElement | null = null, pips: HTMLElement[] = [];
+let cmp: HTMLElement | null = null, cmpObj: HTMLElement | null = null, cmpDist: HTMLElement | null = null;
+const cmpMarks: { a: number; el: HTMLElement }[] = [];
+const CARD: Record<number, string> = { 0: '北', 90: '东', 180: '南', 270: '西' };
+const CMP_SPAN = Math.PI * 0.75;   // 罗盘条两端各看 ±67.5°
+let cmpHead = NaN, cmpOn = false;
+const _dir = new THREE.Vector3();
+const wrapPi = (a: number) => ((a + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
 let acc = 0;
 const last: Record<string, string> = {};
 const put = (k: string, v: string, f: (v: string) => void) => { if (last[k] !== v) { last[k] = v; f(v); } };
@@ -41,6 +49,22 @@ export function bindHud2(c: Ctx) {
   bell.title = '钟鸣爆发（V）：在首领出招的钟铃拍上翻滚 / 重击积满 5 层回响后释放';
   bell.addEventListener('pointerdown', e => { e.stopPropagation(); e.preventDefault(); bellBurstKey(); });
   document.getElementById('skillbar')?.appendChild(bell);
+  // 顶部罗盘条（hud2compass；首领战时让给首领条）
+  if (hud2On('hud2compass')) {
+    root.classList.add('h2cmp');
+    cmp = el('div', 'h2-compass', '<div class="strip"></div><div class="c"></div><div class="d"></div>');
+    const strip = cmp.querySelector('.strip') as HTMLElement;
+    for (let a = 0; a < 360; a += 15) {
+      const card = CARD[a];
+      const e = document.createElement('div');
+      e.className = card ? `lb${a === 0 ? ' n' : ''}` : a % 45 === 0 ? 'tk' : 'tk s';
+      if (card) e.textContent = card;
+      strip.appendChild(e); cmpMarks.push({ a: a * Math.PI / 180, el: e });
+    }
+    cmpObj = document.createElement('div'); cmpObj.className = 'ob'; strip.appendChild(cmpObj);
+    cmpDist = cmp.querySelector('.d');
+    document.body.appendChild(cmp);
+  }
   // 左上图标带：增益 / 减益行 + 状态条（耐久等）
   const band = el('div', 'h2-band');
   document.body.appendChild(band);
@@ -52,6 +76,7 @@ export function bindHud2(c: Ctx) {
 /** 主循环每帧（updateHUD 之后）：约 20 次 / 秒写数值，只在变化时写 DOM */
 export function hud2Frame(dt: number) {
   if (!on || !CX?.started || !CX.player) return;
+  compassFrame();
   if ((acc += dt) < 0.05) return;
   acc = 0;
   const root = document.documentElement;
@@ -81,6 +106,35 @@ export function hud2Frame(dt: number) {
     bell.classList.toggle('act', b.active);
     bell.classList.toggle('full', b.ready);
   });
+}
+
+/** 罗盘条：每帧按镜头朝向摆刻度（只在朝向变了才写 DOM）；首领条出现时隐藏 */
+function compassFrame() {
+  if (!cmp) return;
+  const bossShown = document.getElementById('boss-frame')?.style.display === 'block' && document.documentElement.classList.contains('h2boss');
+  const show = CX.player.alive && !bossShown;
+  if (show !== cmpOn) { cmpOn = show; cmp.classList.toggle('on', show); cmpHead = NaN; }
+  if (!show) return;
+  CX.camera.getWorldDirection(_dir);
+  const head = Math.atan2(_dir.x, -_dir.z);   // 0 = 北（-z），+90° = 东（+x），同小地图
+  const g = CX.guide;
+  let ob = 'none', dt = '';
+  if (g) {
+    const dx = g.goal.x - CX.player.pos.x, dz = g.goal.z - CX.player.pos.z, d = Math.hypot(dx, dz);
+    const rel = wrapPi(Math.atan2(dx, -dz) - head), edge = Math.abs(rel) > CMP_SPAN * 0.92;
+    const x = 50 + Math.max(-0.92, Math.min(0.92, rel / CMP_SPAN)) * 50;
+    ob = `${x.toFixed(1)}|${edge}`; dt = `${Math.round(d)} 米`;
+    if (cmpObj!.dataset.k !== ob) { cmpObj!.dataset.k = ob; cmpObj!.style.display = ''; cmpObj!.style.left = `${x}%`; cmpObj!.classList.toggle('edge', edge); cmpObj!.title = g.final ? g.t.label : g.link?.name ?? ''; }
+  } else if (cmpObj!.style.display !== 'none') { cmpObj!.style.display = 'none'; cmpObj!.dataset.k = ''; }
+  put('cmpd', dt, v => { if (cmpDist) cmpDist.textContent = v; });
+  if (Math.abs(head - cmpHead) < 0.002) return;
+  cmpHead = head;
+  for (const m of cmpMarks) {
+    const rel = wrapPi(m.a - head);
+    if (Math.abs(rel) > CMP_SPAN) { m.el.style.display = 'none'; continue; }
+    m.el.style.display = '';
+    m.el.style.left = `${(50 + rel / CMP_SPAN * 50).toFixed(2)}%`;
+  }
 }
 
 /** 交互提示的内容：hud2 = 「[E] 调查」换成按键框 + 文字（触屏没有按键框） */
