@@ -10,6 +10,8 @@ import { withKtx2 } from './ktx2';   // fix1106 KTX2 贴图
 import { HD_RIGS, HD_MATS, HD_SKIN_MAT, HD_GAIN, calibrateHd, hdClips as hdPick, wantHd, mergeParts, retargetClips } from './rig';
 import { toonGradient, addRim, refineChar, blobShadowTexture } from './gfx';
 import { HERO2_ON } from './hero2flag';   // 11-27 主角样板（?on=hero2）
+import { CGCHAR_ON } from './charflags';   // 11-28 代码生成角色（?off=cgchar）
+import { makeCgWarrior, makeCgMage } from './cgchar';
 
 interface Loaded { scene: THREE.Object3D; height: number }
 const loaded = new HitMap<string, Loaded>('MODEL');
@@ -53,7 +55,7 @@ export async function loadCharacters(timeoutMs = 120000): Promise<boolean> {
   const timeout = new Promise<'timeout'>(r => setTimeout(() => r('timeout'), timeoutMs));
   let ok = false;
   try { ok = (await Promise.race([work, timeout])) !== 'timeout' && loaded.size > 0; } catch (e) { console.warn('模型加载出错', e); return false; }
-  if (ok && (wantHd() || (HERO2_ON && 'Hero2' in (HD_GLB ?? {})))) await ensureHd(timeoutMs);   // 11-27 ?on=hero2：经典模式下也要加载写实（只给主角用）   // v1.2.4：写实模型按需加载（设置不是「写实」就不解析，省启动时间）
+  if (ok && (wantHd() || (HERO2_ON && 'Hero2' in (HD_GLB ?? {})) || (CGCHAR_ON && 'UAL_Mannequin' in (HD_GLB ?? {})))) await ensureHd(timeoutMs);   // 11-28 代码生成角色借 UBC / Mixamo 动作，也要加载写实流水线   // 11-27 ?on=hero2：经典模式下也要加载写实（只给主角用）   // v1.2.4：写实模型按需加载（设置不是「写实」就不解析，省启动时间）
   return ok;
 }
 let hdP: Promise<void> | null = null;
@@ -74,6 +76,10 @@ async function loadHd(timeoutMs: number) {
         raw.set(name, gltf); res(); }, e => { console.warn('写实模型解析失败', name, e); res(); });
     })));
     const work = parse.then(() => {
+      // 11-28 代码生成角色（cgchar.ts）：运行时生成网格 / 骨架 / 蒙皮 / 贴图，当作「解析好的模型」放进同一条流水线（借 UAL + Mixamo 动作、校准、挂点）
+      if (CGCHAR_ON && raw.has('UAL_Mannequin')) for (const [name, mk] of [['CG_Warrior', makeCgWarrior], ['CG_Mage', makeCgMage]] as const) {
+        try { raw.set(name, { scene: mk(), animations: [] }); } catch (e) { console.warn('代码生成角色失败', name, e); }
+      }
       const anims = new Map<string, THREE.AnimationClip[]>();
       for (const [name, g] of raw) {
         const rig = HD_RIGS[name]; if (!rig) continue;
@@ -280,6 +286,10 @@ export function makeCharacter(o: CharOpts): { root: THREE.Group; anim: CharAnim;
     if (hd && !HD_SKIN_MAT.test(srcName)) color.multiplyScalar(HD_GAIN[o.mats ?? ''] ?? 1);   // v1.2.20 写实衣物提亮
     const hmap = hd ? ((m.material as THREE.MeshStandardMaterial | undefined)?.map ?? null) : map;   // v1.2.4 UBC / Outfits 带贴图
     // v1.2.26 比赛版 Lux3D 模型：烘焙的写实贴图走标准 PBR（卡通两段明暗 + 描边会把写实贴图切成色块和白边）
+    if (hd && o.mats === 'cgchar') {   // 11-28 代码生成角色：保留生成的 PBR 材质（贴图 / 法线 / 粗糙金属 / 顶点色 / 自发光），不染色不描边
+      const cm = (m.material as THREE.MeshStandardMaterial).clone(); cm.userData.baseEmissive = cm.emissive.getHex(); cm.userData.outlineParameters = { visible: false };
+      m.material = cm; mats.push(cm as unknown as THREE.MeshToonMaterial); m.frustumCulled = false; return;
+    }
     const luxMat = hd && /(^|_)lux$/.test(o.mats ?? '');
     if (luxMat && hmap) { hmap.anisotropy = 8; hmap.needsUpdate = true; }
     const mat = luxMat

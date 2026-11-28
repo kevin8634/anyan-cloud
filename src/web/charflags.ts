@@ -4,3 +4,9 @@
 // 本文件不 import 任何东西（models / chars / rig 都可读）。
 const q = (re: RegExp, dflt: boolean): boolean => { try { return typeof location !== 'undefined' ? re.test(location.search) : dflt; } catch { return dflt; } };
 export const CHIBI_ON: boolean = !q(/(?:^|[?&])off=[^&]*\bchibi\b/, false);
+// cgchar（默认开）：战士、法师用代码程序化生成的写实模型（cgchar.ts，运行时生成，不读模型文件）；?off=cgchar 回上一状态（战士 Hero2、法师原回退）。
+// ?on=hero2：战士换回 Hero2 对比（Hero2 需构建时 HERO2_GLB 内嵌）。
+export const CGCHAR_ON: boolean = !q(/(?:^|[?&])off=[^&]*\bcgchar\b/, false);
+export const HERO2_ASKED: boolean = q(/(?:^|[?&])on=[^&]*\bhero2\b/, false);
+/** 代码生成角色的模型键 */
+export const CG_MODELS = ['CG_Warrior', 'CG_Mage'];

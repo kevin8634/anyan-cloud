@@ -6,7 +6,7 @@ import type { RoadMask } from './road2';
 import { toon, glow, portalMaterial, runePlateMaterial, haloMaterial, beamMaterial, darkFlameMaterial, helixMaterial, ancientHelixMaterial, refineProp } from './gfx';
 import { makeCharacter, CharAnim, useHd, NPC_MODEL_HOOKS, BODY_SCALE, classBodyOf, hdAvailable } from './chars';
 import { HERO2_ON } from './hero2flag';   // 11-27 主角样板（?on=hero2）
-import { CHIBI_ON } from './charflags';   // 11-28 其余职业回 KayKit 大头（?off=chibi 回 UBC 写实）
+import { CHIBI_ON, CGCHAR_ON, HERO2_ASKED } from './charflags';   // 11-28 其余职业回 KayKit 大头（?off=chibi 回 UBC 写实）
 import { registerHdClass } from './rig';
 import { hasIcon } from './icons';
 import { texToon, splatMaterial, setSplat, waterMaterial } from './textures';
@@ -229,6 +229,8 @@ const noUbc = (lux?: string) => CHIBI_ON && !(lux && useHd(lux));
 export function makeWarrior(look = 0): Rig {
   const L = LOOKS.warrior[look] ?? LOOKS.warrior[0];
   // 11-27 主角样板 hero2（?on=hero2）：新写实主角优先（不看「角色模型」设置）；没内嵌 / 没加载成功 → 往下走原逻辑
+  // 11-28 代码生成写实战士（默认；?off=cgchar 回 Hero2 / 原逻辑；?on=hero2 换回 Hero2 对比）
+  if (CGCHAR_ON && !(HERO2_ASKED && hdAvailable('Hero2')) && hdAvailable('CG_Warrior')) { const h = makeCharacter({ model: 'CG_Warrior', tex: '', show: [], mats: 'cgchar', clipSet: 'warrior', height: 2.1, forceHd: true }); if (h) { h.root.userData.cgchar = true; return fromChar(h); } }
   if (HERO2_ON && hdAvailable('Hero2')) { const h = makeCharacter({ model: 'Hero2', tex: '', show: [], mats: 'hero2_lux', clipSet: 'warrior', height: 2.1, forceHd: true }); if (h) { h.root.userData.lux = true; h.root.userData.hero2 = true; return fromChar(h); } }
   // v1.2.0-m1 写实人形（设置「角色模型」允许且加载成功时）；否则经典 KayKit 骑士
   // v1.2.23 比赛版：Lux3D 写实战士（只有 assets_aholo 构建里有这个模型；色调用 Lux3D 原贴图，外观档只轻微染色）
@@ -300,6 +302,9 @@ export function makeNpcModel(model: string, tint?: number, k?: number): Rig {
 export function makeMage(look = 0): Rig {
   const L = LOOKS.mage[look] ?? LOOKS.mage[0];
   const lux = luxClass('LUX_Mage', 'mage', 2.0, L); if (lux) return lux;
+  // 11-28 代码生成写实法师（默认；?off=cgchar 回原回退）：深海蓝黑长袍、铜铃、铜绿护肩腰封、胸前裂开透冷青光的钟形护符
+  if (CGCHAR_ON && hdAvailable('CG_Mage')) { const h = makeCharacter({ model: 'CG_Mage', tex: '', show: [], mats: 'cgchar', clipSet: 'mage', height: 2.0, forceHd: true });
+    if (h) { h.root.userData.cgchar = true; const r = fromChar(h); const gl = new THREE.PointLight(0x5fe8ff, 0.8, 2.2); gl.position.set(0, 1.55, 0.45); h.root.add(gl); return r; } }
   // v1.2.18 写实：UBC 女性底座 + 程序化法袍 / 披肩 / 兜帽（法袍按配色染）
   const hd = useHd('UBC_Female') ? makeCharacter({ model: 'UBC_Female', tex: '', show: [], mats: 'mage_ubc', clipSet: 'mage', height: 2.0 }) : null;
   if (hd) {

@@ -248,6 +248,9 @@ export const LUX_MODELS = ['LUX_Warrior', 'LUX_Mage', 'LUX_Chrono', 'LUX_Alchemy
 for (const n of LUX_MODELS) { HD_RIGS[n] = { ...UBC_RIG, parts: [], alignFrom: true }; HD_ATTACH[n] = { ...HD_ATTACH.UBC_Male }; }
 /** 11-27 主角样板 hero2（?on=hero2，见 hero2flag.ts）：本地自动绑骨，骨名已改成 UBC 同名 → 和 Lux3D 职业模型一样整套借 UBC（T 姿势绑定，按方向对齐） */
 HD_RIGS.Hero2 = { ...UBC_RIG, parts: [], alignFrom: true }; HD_ATTACH.Hero2 = { ...HD_ATTACH.UBC_Male };
+/** 11-28 代码生成角色（cgchar.ts）：骨名与 Hero2 / UBC 相同，T 姿势绑定 → 整套借 UBC 动作表 + UAL / Mixamo 动作库（按骨骼方向对齐） */
+for (const n of ['CG_Warrior', 'CG_Mage']) { HD_RIGS[n] = { ...UBC_RIG, parts: [], alignFrom: true }; HD_ATTACH[n] = { ...HD_ATTACH.UBC_Male }; }
+HD_MATS.cgchar = {};
 HD_ATTACH.UBC_Female = { head: { s: 0.32, off: [0, 0.01, 0.01] }, chest: { s: 0.48 }, spine: { s: 0.5 }, hips: { s: 0.56 }, handslotr: { s: 0.56 }, handslotl: { s: 0.56 } };
 /** v1.2.18 写实模型里属于皮肤 / 眼睛 / 头发的材质：职业染色不碰（只染衣服） */
 /** v1.2.20 写实衣物提亮（按 CharOpts.mats 键）：贴图本身偏暗的职业，染色后再乘这个倍数（皮肤 / 眼睛 / 头发不乘） */
