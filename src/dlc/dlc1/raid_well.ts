@@ -715,10 +715,18 @@ function rigTick(dt: number) {
 /** A7 测试：量包围盒高度（米） */
 export const wellMeasureH = (o: THREE.Object3D) => { o.updateMatrixWorld(true); const b = new THREE.Box3().setFromObject(o); return b.isEmpty() ? 0 : b.max.y - b.min.y; };
 /** A7 测试：单独建一个首领模型（按 mob.scale × 本体 1.1 放大），返回建法 / 显示身高 / 包围盒高度 */
-export function wellBuildTest(id: string) {
-  const r = WELL_MODELS[id]?.() as { root: THREE.Object3D; anim?: { worldH?: number } } | null; if (!r) return null;
+export function wellBuildTest(id: string, demo?: string) {
+  const r = WELL_MODELS[id]?.() as { root: THREE.Object3D; anim?: { worldH?: number; demo?(k: string, d?: number): void; update?(dt: number): void } } | null; if (!r) return null;
   r.root.scale.multiplyScalar(WL_BODY[id].scale * 1.1); r.root.updateMatrixWorld(true);
-  return { ...WL_BUILT[id], worldH: r.anim?.worldH ?? 0, boxH: wellMeasureH(r.root), hasAnim: !!r.anim };
+  // 11-28 测试：demo = 招式 key 时打一招，量出手瞬间骨骼相对待机转了多少（弧度，取最大）——确认骨骼动作真的在驱动模型
+  let moved: number | undefined;
+  if (demo && r.anim?.demo && r.anim.update) {
+    const bones: THREE.Bone[] = []; r.root.traverse(o => { if ((o as THREE.Bone).isBone) bones.push(o as THREE.Bone); });
+    for (let i = 0; i < 10; i++) r.anim.update(1 / 30);
+    const q0 = bones.map(b => b.quaternion.clone()); r.anim.demo(demo, 1.2); for (let i = 0; i < 35; i++) r.anim.update(1 / 30);
+    moved = Math.max(0, ...bones.map((b, i) => b.quaternion.angleTo(q0[i])));
+  }
+  return { ...WL_BUILT[id], worldH: r.anim?.worldH ?? 0, boxH: wellMeasureH(r.root), hasAnim: !!r.anim, moved };
 }
 /** A7 调试：首领模型怎么建的、身高倍数 */
 /** 测试用：立即按 [E] 提示可见性重排警报条位置 */
