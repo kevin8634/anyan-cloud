@@ -5,6 +5,7 @@
 //  2. 动作表 —— 游戏里的逻辑动作（idle / run / attack1 / cast / hit / death …）→ 每套模型自己的片段名，缺的回退到最接近的。
 //  3. 模式 —— 设置「角色模型」：自动（低画质用经典）/ 写实 / 经典；写实模型没加载成功时一律回退经典（KayKit）。
 import { HD_GLB } from './assets.gen';
+import { HERO2_ON } from './hero2flag';   // 11-28
 import * as THREE from 'three';
 import type { AnimName } from './chars';
 export type { AnimName };
@@ -84,7 +85,7 @@ let mode: CharModelMode = 'auto', lowQ = false;
 export function setCharModelMode(m: CharModelMode | undefined, quality: string) { mode = m ?? 'auto'; lowQ = quality === 'low'; }
 export function charModelMode() { return mode; }
 /** 现在要不要用写实模型（不管有没有加载成功） */
-export function wantHd() { return mode === 'new' || (mode === 'auto' && !lowQ && 'LUX_Warrior' in HD_GLB); }   // v1.2.54 Rhett：默认写实 →「自动」在有比赛写实职业模型（LUX_*）且非低画质时 = 写实；商用 base 包仍是经典   // v1.2.0-m1b：「自动」= 经典（KayKit），只有手动选「写实」才用新模型，直到板甲服装素材换好
+export function wantHd() { return mode === 'new' || (mode === 'auto' && !lowQ && ('LUX_Warrior' in HD_GLB || (HERO2_ON && 'Hero2' in HD_GLB))); }   // 11-28 Lux3D 停用后「自动」看 Hero2：主角 Hero2、其余职业 UBC 写实（不退回 Q 版 KayKit）   // v1.2.54 Rhett：默认写实 →「自动」在有比赛写实职业模型（LUX_*）且非低画质时 = 写实；商用 base 包仍是经典   // v1.2.0-m1b：「自动」= 经典（KayKit），只有手动选「写实」才用新模型，直到板甲服装素材换好
 
 /**
  * 加载后校准一套写实模型（只做一次，所有实例共享）：
