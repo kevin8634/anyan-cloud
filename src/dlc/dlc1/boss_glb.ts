@@ -14,6 +14,7 @@ import { loadTask } from '../../web/loading';
 import { withKtx2 } from '../../web/ktx2';   // fix1106 KTX2 贴图
 import { propEnv } from '../../web/creatures_glb';
 import { PACK_CREATURE_GLB } from './creatures.gen';
+import { lux3dBlocked } from '../../web/lux3d';   // 11-28 Lux3D 停用
 import type { BossPoser, BossClipSet, BossClipMeta } from './boss_rig';
 
 type E3 = [number, number, number];
@@ -34,7 +35,7 @@ const tipCache = new Map<string, { a: THREE.Vector3; b: THREE.Vector3 }>();
 declare const __DARKROCK_RAID__: { files: string[]; ids: string[] } | undefined;
 const RAID: { files: string[]; ids: string[] } = (() => { try { return typeof __DARKROCK_RAID__ !== 'undefined' && __DARKROCK_RAID__ ? __DARKROCK_RAID__ : { files: [], ids: [] }; } catch { return { files: [], ids: [] }; } })();
 const INLINE_IDS = Object.keys(PACK_CREATURE_GLB).filter(k => k.endsWith('_boss')).map(k => k.slice(0, -5));
-const LAZY_IDS = RAID.ids.filter(k => k.endsWith('_boss')).map(k => k.slice(0, -5)).filter(k => !INLINE_IDS.includes(k));
+const LAZY_IDS = RAID.ids.filter(k => k.endsWith('_boss') && !lux3dBlocked(k)).map(k => k.slice(0, -5)).filter(k => !INLINE_IDS.includes(k));   // 11-28 Lux3D 停用：按需包里的首领绑骨件也不加载（?on=lux3d 恢复）
 export const BOSS_GLB_IDS = [...INLINE_IDS, ...LAZY_IDS];
 const lazySt = { state: (LAZY_IDS.length ? 'idle' : 'none') as 'none' | 'idle' | 'loading' | 'done', files: RAID.files.length, got: 0, bad: [] as string[], ms: 0, parseMs: 0, warm: 'no' as 'no' | 'pending' | 'done' | 'fail', warmMs: 0, warmN: 0 };
 export const bossGlbHas = (id: string) => BOSS_GLB_IDS.includes(id);

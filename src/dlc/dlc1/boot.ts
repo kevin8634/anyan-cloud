@@ -1,4 +1,5 @@
 // DLC1 启动：build-web.mjs --dlc=dlc1 把这个模块放在游戏主模块之前加载；有授权才注册（core/Entitlement.ts）
+import './lux_gate';   // 11-28 Lux3D 停用（?on=lux3d 恢复）：必须第一个求值，早于包内任何模块读 PACK_CREATURE_GLB
 import { installPack } from '../../core/Entitlement';
 import { DLC1 } from './manifest';
 import './parch_dlc';

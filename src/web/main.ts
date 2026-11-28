@@ -1,3 +1,4 @@
+import './lux3d';   // 11-28 Lux3D 停用（?on=lux3d 恢复）：第一个求值，早于任何模块读 CREATURE_GLB / HD_GLB
 import { wakeTick, WAKE } from './water_wake';   // 11-18 r8 尾迹场（?off=wake）
 import { qlSplashTick } from './ql_splash';   // 11-19 r8 水花 v2（?off=qlsplash）
 import { makeCineSky, cineUpdate, cineSunOffset, cineSnapShadow, CINE, CINE_NAMES, cineApplyFlags, cineSwapWater, cineWaterTick, autoTier, cineDemoZone } from './cine';

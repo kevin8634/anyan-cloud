@@ -15,6 +15,17 @@ const ktx2Cached = (rel, buf) => join(KTX2_CACHE, 'glb', rel.replace(/\.glb$/, '
 /** 构建开关：--ktx2（比赛版默认开）/ --no-ktx2 */
 export function ktx2FromArgv(pack, argv = process.argv) { return pack === 'aholo' && !argv.includes('--no-ktx2'); }
 
+// 11-28 Lux3D 停用（Rhett 11-27 19:47：Lux3D 生成的资产全部停用，不删除）：默认构建不嵌入名单里的模型（名单 src/web/lux3d_list.ts，与运行时共用），
+//   同商用 base 包一样缺件 → 游戏里各调用点原有回退（程序化 / KayKit / UBC）。--lux3d 或 LUX3D=1 → 照旧嵌入，运行时还要 ?on=lux3d 才用（src/web/lux3d.ts）
+export const lux3dEmbed = (argv = process.argv) => process.env.LUX3D === '1' || argv.includes('--lux3d');
+export function lux3dSkip() {
+  if (lux3dEmbed()) return () => false;
+  const src = readFileSync(new URL('../src/web/lux3d_list.ts', import.meta.url), 'utf8');
+  const arr = n => JSON.parse(src.match(new RegExp(`export const ${n}: string\\[\\] = (\\[[\\s\\S]*?\\]);`))[1]);
+  const keys = new Set(arr('LUX3D_KEYS')), keep = new Set(arr('LUX3D_KEEP'));
+  return rel => { const m = rel.match(/([^/]+)\.glb$/); if (!m) return false; const k = m[1]; return !keep.has(k) && (keys.has(k) || /^LUX_/.test(k)); };
+}
+
 export const BASE_DIR = 'assets';
 /** 比赛包目录；测试时可用环境变量 AHOLO_ASSETS_DIR 指向临时目录 */
 export const AHOLO_DIR = process.env.AHOLO_ASSETS_DIR || 'assets_aholo';
@@ -69,7 +80,9 @@ export function assetView(pack, { ktx2 = false } = {}) {
   if (pack === 'aholo') {
     const bad = unregistered();
     if (bad.length) { console.error(`比赛资产未在 ${AHOLO_DIR}/README.md 登记，拒绝构建：\n  ${bad.join('\n  ')}`); process.exit(1); }
-    for (const f of aholoFiles()) over.set(f, join(AHOLO_DIR, f));
+    const skip = lux3dSkip(); let nSkip = 0;
+    for (const f of aholoFiles()) { if (skip(f)) { nSkip++; continue; } over.set(f, join(AHOLO_DIR, f)); }
+    if (nSkip) console.log(`Lux3D 停用：比赛包 ${nSkip} 个 Lux3D 模型不嵌入（构建加 --lux3d 或 LUX3D=1 才打进去，运行时再 ?on=lux3d 启用）`);
   }
   const used = [], k2used = [], k2miss = [];
   return {

@@ -9,7 +9,7 @@
 // v0.9.7 DLC 框架：内容包由 src/dlc/<id>/boot.ts 在游戏主模块之前注册；授权列表用 define 注入 __DARKROCK_DLC__（core/Entitlement.ts）
 import { build } from 'esbuild';
 import { genAssets, musicFiles } from './gen-assets.mjs';
-import { packFromArgv, ktx2FromArgv } from './tools/asset-pack.mjs';
+import { packFromArgv, ktx2FromArgv, lux3dEmbed } from './tools/asset-pack.mjs';
 import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync, readdirSync, copyFileSync } from 'fs';
 import { resolve, dirname } from 'path';
 
@@ -85,7 +85,8 @@ const html = readFileSync('src/web/index.html', 'utf8').replace('<script>/*GAME_
 mkdirSync('web', { recursive: true });
 if (desktop) { let n = 0, b = 0; for (const [rel, buf] of Object.entries(globalThis.__desktopFiles ?? {})) { mkdirSync(dirname(`web/desktop/${rel}`), { recursive: true }); writeFileSync(`web/desktop/${rel}`, buf); n++; b += buf.length; } console.log(`桌面版资产：${n} 个文件，${(b / 1048576).toFixed(1)} MB → web/desktop/assets/`);
   // 11-17 离线武器库：assets_forgelib/*.glb 原样拷到 web/desktop/assets/forgelib/（页面按需读盘，src/web/forge_lib.ts）
-  if (existsSync('assets_forgelib')) { mkdirSync('web/desktop/assets/forgelib', { recursive: true }); let m = 0; for (const f of readdirSync('assets_forgelib').filter(f => f.endsWith('.glb'))) { copyFileSync(`assets_forgelib/${f}`, `web/desktop/assets/forgelib/${f}`); m++; } console.log(`离线武器库：${m} 件 → web/desktop/assets/forgelib/`); }
+  if (existsSync('assets_forgelib') && lux3dEmbed()) {   // 11-28 离线武器库取自 Lux3D 账户：随 Lux3D 停用，--lux3d 才拷
+    mkdirSync('web/desktop/assets/forgelib', { recursive: true }); let m = 0; for (const f of readdirSync('assets_forgelib').filter(f => f.endsWith('.glb'))) { copyFileSync(`assets_forgelib/${f}`, `web/desktop/assets/forgelib/${f}`); m++; } console.log(`离线武器库：${m} 件 → web/desktop/assets/forgelib/`); }
 }
 const suffix = showcase ? '_展示版' : pack === 'aholo' ? '_比赛版' : '';
 const cwSuf = cw ? '_cw' : '';

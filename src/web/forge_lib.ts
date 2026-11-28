@@ -2,6 +2,7 @@
 //   与预置 12 件去重后 8 件；GLB 已减面 + 贴图 1024/768（每件 ≤1.5 MB），放在 assets_forgelib/，
 //   桌面版构建拷到 web/desktop/assets/forgelib/，按需读盘登记（不进启动内嵌）。网页版没有这个目录 → 列表为空，行为不变。
 import { addRuntimeGlb, hasGlb } from './creatures_glb';
+import { lux3dBlocked } from './lux3d';   // 11-28 Lux3D 停用
 
 export interface LibItem { key: string; type: string; name: string; kw: string[] }
 export const OFFLINE_LIB: LibItem[] = [
@@ -26,6 +27,7 @@ let _avail: boolean | null = null, _first: ArrayBuffer | null = null;   // 探�
 export function offlineLibAvailable(): boolean {
   if (_avail !== null) return _avail;
   const fs = drfs(); if (!fs) return (_avail = false);
+  if (lux3dBlocked(OFFLINE_LIB[0].key)) return (_avail = false);   // 11-28 离线武器库取自 Lux3D 账户 → 随 Lux3D 一起停用（?on=lux3d 恢复）
   const k0 = OFFLINE_LIB[0].key;
   try { if (fs.exists) _avail = fs.exists(path(k0)); else { _first = toAb(fs.read(path(k0))); _avail = true; } } catch { _avail = false; }
   return _avail;
