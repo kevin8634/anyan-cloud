@@ -17,6 +17,8 @@ import { makeBossGlb, bossGlbHas, bossGlbReady } from './boss_glb';
 import { skinLuxRig, wrapWholeBody, BOSS_POSE, BossProcAnim, type BossRigSpec, type BossAnimOpts, type MoveDef, type BossRigHandle, type BuiltBossRig, type BossTpl } from './boss_rig';
 import { thud, rubble, roar as roarS, growl, wind, clang, bell, chains, whisper } from './sfx_kit';
 import { SKILL_FX, setFxGround, later, type SkillFxCtx } from './boss_fx';
+import { cgbossHas, cgbossBuild } from './cgboss';   // 11-28 钟井首领纯代码生成写实模型（?off=cgboss 回旧）
+import { LUX3D_ON } from '../../web/lux3d';
 
 /** 玩家显示身高（米）：职业模型 makeCharacter height 2.1（战士 / 猎手等，法师 2.0–2.05）× 本体体型 BODY_SCALE 1.1 = 2.31。
  *  fix1106（Rhett 16:45「首领按玩家实际比例放大」）：原写死 1.95 比玩家实际矮约 16%，首领 / NPC 都按它换算 → 显得小 */
@@ -390,7 +392,7 @@ export const wlGroundInfo = () => Object.fromEntries([...groundGeo].map(([k, v])
 
 // ---------------------------------------------------------------- 模型工厂（WELL_MODELS 用）：蒙皮 → 整体动作兜底
 /** 最近一次建出来的首领（测试 / 调试）：模型 id → 信息 */
-export const WL_BUILT: Record<string, { skinned: boolean; mode: string; bones: number; verts: number; rigid: number; height: number; err?: string; clips?: string[] }> = {};
+export const WL_BUILT: Record<string, { skinned: boolean; mode: string; bones: number; verts: number; rigid: number; height: number; err?: string; clips?: string[]; tris?: number; cg?: boolean }> = {};
 /** 11-07 BUG#7：首领绑骨件没就位时不再静默回退 —— raid_well 把 ctx.toast 挂进来，每个首领本局只提示一次 */
 export const wlFallbackNote: { toast: ((msg: string, col?: string) => void) | null; told: Set<string> } = { toast: null, told: new Set() };
 const noteFallback = (id: string, why: string) => {
@@ -406,6 +408,13 @@ export function wlBossModel(id: string, fb: () => unknown): () => unknown {
     const opts: BossAnimOpts & { height: number; offZ?: number } = { ...MOVES[id], keyed: KEYED[id], heavy: B.heavy, leftHand: B.leftHand, fb: fbFor(id), height: localH(id), offZ: B.offZ };
     let built: BuiltBossRig | null = null, err: string | undefined;
     // A8：正式绑骨件（<id>_boss.glb，mixamo 骨 + 刚性件挂手）优先；低画质 / 没解析完 / 出错 → 下面的静态写实件
+    // 11-28 代码生成写实模型（默认开；?off=cgboss 回下面的旧路径；?on=lux3d 且正式绑骨件在时让给 Lux3D 件）
+    if (cgbossHas(id) && !(LUX3D_ON && bossGlbHas(id))) {
+      try {
+        const c = cgbossBuild(id, opts);
+        if (c) { WL_BUILT[id] = { skinned: true, mode: '代码生成写实（cgboss，程序化骨架 + 状态机动作 + 附加骨摆动）', bones: c.info.bones, verts: c.info.verts, tris: c.info.tris, cg: true, rigid: c.info.extraBones, height: wlHeight(id) }; return c.rig; }
+      } catch (e) { err = String((e as Error)?.message ?? e); console.warn('首领代码生成模型失败，回退旧外观', id, e); }
+    }
     const twin = TWIN_OF[id] ? WL_BUILT[TWIN_OF[id]] : undefined, twinStatic = !!twin && !twin.skinned && twin.mode !== '' && !twin.mode.startsWith('程序化');
     if (curQuality !== 'low' && bossGlbHas(id) && !twinStatic) {
       try {
