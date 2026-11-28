@@ -4,9 +4,14 @@
 import type { CgModel } from './cgboss_kit';
 import { makeGordon } from './cgboss_gordon';
 import { makeSarin } from './cgboss_sarin';
+import { makeVirg } from './cgboss_virg';
+import { makeFerryDeath, makeFerryLife } from './cgboss_ferry';
 
 export interface CgEntry { name: string; make: () => CgModel }
 export const CG_MODELS: Record<string, CgEntry> = {
   wl_gordon: { name: '锈锚屠夫 · 戈尔顿', make: makeGordon },
   wl_sarin: { name: '溺潮女巫 · 萨琳', make: makeSarin },
+  wl_virg: { name: '寒誓骑士 · 维尔格', make: makeVirg },
+  wl_ferry_death: { name: '摆渡双子 · 死渡', make: makeFerryDeath },
+  wl_ferry_life: { name: '摆渡双子 · 生渡', make: makeFerryLife },
 };
