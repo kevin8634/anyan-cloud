@@ -6,6 +6,7 @@ import type { RoadMask } from './road2';
 import { toon, glow, portalMaterial, runePlateMaterial, haloMaterial, beamMaterial, darkFlameMaterial, helixMaterial, ancientHelixMaterial, refineProp } from './gfx';
 import { makeCharacter, CharAnim, useHd, NPC_MODEL_HOOKS, BODY_SCALE, classBodyOf, hdAvailable } from './chars';
 import { HERO2_ON } from './hero2flag';   // 11-27 主角样板（?on=hero2）
+import { CHIBI_ON } from './charflags';   // 11-28 其余职业回 KayKit 大头（?off=chibi 回 UBC 写实）
 import { registerHdClass } from './rig';
 import { hasIcon } from './icons';
 import { texToon, splatMaterial, setSplat, waterMaterial } from './textures';
@@ -197,7 +198,7 @@ function makeExtRig(cls: string, look: number): Rig | null {
   const L = ext.looks[look] ?? ext.looks[0];
   // v1.2.19 写实：内容包给的 hd 规格（底座 / 服装 / 材质色 / 动作表 / 板甲），动作表和材质按职业 id 注册进 rig.ts 的表
   const hs = ext.rig.hd;
-  if (hs && useHd(hs.model)) {
+  if (hs && useHd(hs.model) && !(noUbc(hs.lux) && !(classBodyOf(cls) && useHd(classBodyOf(cls)!)))) {   // 11-28 无写实件 → KayKit
     registerHdClass(cls, hs.model, hs.mats, hs.clips, hs.gain);
     const ov = classBodyOf(cls), lux = ov && useHd(ov) ? ov : hs.lux;   // 11-04 职业身体覆盖（40 级套装外观）
     if (lux && hs.luxClips?.length && hs.clips) registerHdClass(cls, lux, undefined, Object.fromEntries(hs.luxClips.filter(k => hs.clips![k]).map(k => [k, hs.clips![k]])));   // 11-05 Lux 模型按需借职业动作（猎手拉弓）
@@ -223,6 +224,8 @@ function luxClass(model: string, clipSet: string, height: number, L: { tint?: nu
   const c = makeCharacter({ model, tex: '', show: [], mats: 'lux', clipSet, height, tint: L.tint, tintAmount: (L.k ?? 0) * 0.25 });
   if (!c) return null; c.root.userData.lux = true; if (tag) c.root.userData[tag] = true; return fromChar(c);
 }
+/** 11-28 Rhett 22:05：战士 / 法师以外的职业，没有自己的写实件（LUX_* 停用）时不走 UBC 写实底座，回原 KayKit 大头（?off=chibi 关） */
+const noUbc = (lux?: string) => CHIBI_ON && !(lux && useHd(lux));
 export function makeWarrior(look = 0): Rig {
   const L = LOOKS.warrior[look] ?? LOOKS.warrior[0];
   // 11-27 主角样板 hero2（?on=hero2）：新写实主角优先（不看「角色模型」设置）；没内嵌 / 没加载成功 → 往下走原逻辑
@@ -323,7 +326,7 @@ export function makeChrono(look = 0): Rig {
   const L = LOOKS.chrono[look] ?? LOOKS.chrono[0];
   const lux = luxClass('LUX_Chrono', 'chrono', 2.0, L, 'chrono'); if (lux) return lux;
   // v1.2.18 写实：UBC 男性底座 + 游侠套（带兜帽）染深蓝 / 配色；围巾、腰间沙漏、时轮照旧由 gear.ts 程序生成（挂点按 HD_ATTACH 换算）
-  const c = (useHd('UBC_Male') ? makeCharacter({ model: 'UBC_Male', tex: '', show: [], mats: 'chrono_ubc', clipSet: 'chrono', parts: ['Outfit_Male_Ranger'], height: 2.0, tint: L.tint, tintAmount: Math.min(0.85, (L.k ?? 0) * 1.4) }) : null)
+  const c = (useHd('UBC_Male') && !noUbc() ? makeCharacter({ model: 'UBC_Male', tex: '', show: [], mats: 'chrono_ubc', clipSet: 'chrono', parts: ['Outfit_Male_Ranger'], height: 2.0, tint: L.tint, tintAmount: Math.min(0.85, (L.k ?? 0) * 1.4) }) : null)
     ?? makeCharacter({ model: 'Rogue_Hooded', tex: 'chrono', show: ['Rogue_Cape'], height: 2.0, tint: L.tint, tintAmount: L.k });
   if (c) {
     const r = fromChar(c);
@@ -338,7 +341,7 @@ export function makeAlchemist(look = 0): Rig {
   const L = LOOKS.alchemy[look] ?? LOOKS.alchemy[0];
   const lux = luxClass('LUX_Alchemy', 'alchemy', 2.0, L, 'alchemy'); if (lux) return lux;
   // v1.2.18 写实：UBC 男性底座 + 平民套染炭红 / 配色 + 程序化长外套下摆（学者风）；鸟嘴面具、护目镜、药瓶带由 gear.ts 生成
-  const hd = useHd('UBC_Male') ? makeCharacter({ model: 'UBC_Male', tex: '', show: [], mats: 'alchemy_ubc', clipSet: 'alchemy', parts: ['Outfit_Male_Peasant'], height: 2.0, tint: L.tint, tintAmount: Math.min(0.85, (L.k ?? 0) * 1.3) }) : null;
+  const hd = useHd('UBC_Male') && !noUbc() ? makeCharacter({ model: 'UBC_Male', tex: '', show: [], mats: 'alchemy_ubc', clipSet: 'alchemy', parts: ['Outfit_Male_Peasant'], height: 2.0, tint: L.tint, tintAmount: Math.min(0.85, (L.k ?? 0) * 1.3) }) : null;
   if (hd) { const coat = new THREE.Color(0x5e3c36);   // v1.2.20 提亮（原 0x3a2624 近黑）
   if (L.tint !== undefined) coat.lerp(new THREE.Color(L.tint), Math.min(1, (L.k ?? 0) * 1.5)); ubcRobe(hd, coat, 0xb08040, false); }
   const c = hd ?? makeCharacter({ model: 'Mage', tex: 'alchemy', show: ['Mage_Cape'], height: 2.0, tint: L.tint, tintAmount: L.k });

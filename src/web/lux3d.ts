@@ -2,7 +2,7 @@
 // 默认停用；网址 ?on=lux3d 恢复旧资产（前提：构建时带了 --lux3d / LUX3D=1，否则文件根本没打进产物，见 tools/asset-pack.mjs）。
 // 停用时：构建默认不嵌入这些 GLB（与商用 base 包同样缺件 → 各调用点原有回退：实时代码 / 程序化模型、KayKit、UBC 写实底座）；
 //   带 --lux3d 构建的产物里，本模块在任何调用方读表之前把这些键从资产表里删掉（不解析、不加载）。
-// 名单见 lux3d_list.ts（伊奥拉 / 卡戎 / 墨言暂保持启用，待 Rhett 确认）。本体模块，不 import src/dlc。
+// 名单见 lux3d_list.ts（11-28 22:05 起伊奥拉 / 卡戎 / 墨言也停用，KEEP 为空）。本体模块，不 import src/dlc。
 import { CREATURE_GLB, HD_GLB } from './assets.gen';
 import { LUX3D_KEYS, LUX3D_KEEP } from './lux3d_list';
 

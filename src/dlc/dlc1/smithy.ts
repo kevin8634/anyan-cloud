@@ -27,7 +27,12 @@ import { forgeHdStart, forgeHdWait, forgeHdSave, forgeHdDel, forgeHdEnsure, forg
 export { forgeShowState };
 
 let ctx: PackCtx | null = null;
-export const bindSmithy = (c: PackCtx) => { ctx = c; setTimeout(() => { void smithyBoot(); }, 1500); };
+/** 11-28 22:05 Rhett：铸造台暂时停用。默认关；网址 ?on=forge 恢复。关着时入口只提示「暂未开放」（不开面板、不联网、不续取后台任务），已换上的铸造外观照旧显示 */
+export const FORGE_ON: boolean = (() => {
+  try { return typeof location !== 'undefined' && /(?:^|[?&])on=[^&]*\bforge\b/.test(location.search); } catch { return false; }
+})();
+export const FORGE_OFF_MSG = '铸造台暂未开放';
+export const bindSmithy = (c: PackCtx) => { ctx = c; if (FORGE_ON) setTimeout(() => { void smithyBoot(); }, 1500); };
 const LS_API = 'darkrock_forge_api', LS_DAY = 'darkrock_forge_day', LS_PENDING = 'darkrock_forge_pending', LS_DEV = 'darkrock_forge_dev';
 /** pollMs 轮询间隔；timeoutMs 本次最长等待（超时保留任务，下次续取）；chunk 分块大小 */
 export const SMITHY = { dailyOnline: 2, timeoutMs: 8 * 60e3, pollMs: 3000, chunk: 2 * 1024 * 1024, maxLen: 40, nameLen: 16 };
@@ -376,6 +381,7 @@ function pvStop() { if (pv) { cancelAnimationFrame(pv.raf); pv.r.dispose(); pv.r
 export function closeSmithy() { wrap?.remove(); wrap = null; pvStop(); if (tickIv) { clearInterval(tickIv); tickIv = 0; } window.removeEventListener('keydown', onKey, true); }
 function onKey(e: KeyboardEvent) { if (e.key === 'Escape' && hdViewerState.open) { e.stopImmediatePropagation(); e.preventDefault(); closeHdViewer(); return; } if (e.key === 'Escape') { e.stopImmediatePropagation(); e.preventDefault(); closeSmithy(); } }
 export function openSmithy() {
+  if (!FORGE_ON) { smithyLastToast.text = FORGE_OFF_MSG; smithyLastToast.color = '#c8b88a'; ctx?.toast(FORGE_OFF_MSG, '#c8b88a'); return; }   // 11-28 铸造台暂停（?on=forge 恢复）
   if (!document.getElementById('d1-forge-css')) { const st = document.createElement('style'); st.id = 'd1-forge-css'; st.textContent = CSS; document.head.appendChild(st); }
   if (!wrap) {
     wrap = document.createElement('div'); wrap.id = 'd1-forge';

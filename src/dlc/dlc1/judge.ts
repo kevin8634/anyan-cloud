@@ -7,7 +7,7 @@
 import type { PackCtx, PackDemo } from '../../core/ContentPacks';
 import { MIRROR_ID, MIRROR_O, MIRROR_WILD } from './mirror';
 import { campLandWorld } from './camp_land';
-import { openSmithy } from './smithy';
+import { openSmithy, FORGE_ON } from './smithy';
 import { forgeShowState } from './forgeshow';
 import { wbDebug, wbArena } from './worldboss';
 import { wellJudgeTail, wellJudgeEnter, WELL_MAP, WELL_DG, WELL_WILD } from './raid_well';
@@ -88,7 +88,7 @@ function judgeJump(k: number) {
 export const judgeJumps = JUMPS.length;
 
 const STEPS = [
-  { t: '一句话铸造武器', d: '写一句你想要的武器，熔炉现场生成 3D 模型', go: '打开铸造台' },
+  { t: '一句话铸造武器', d: FORGE_ON ? '写一句你想要的武器，熔炉现场生成 3D 模型' : '铸造台暂未开放（?on=forge 恢复）', go: '打开铸造台' },   // 11-28 铸造台暂停
   { t: '拿新武器挑战首领', d: '潮汐巨鲸 · 鸣潮者（体验角色伤害 ×3）', go: '前往镜湖' },
   { t: '拍照留念', d: '按 P 进入拍照模式，Enter 保存图片', go: '进入拍照模式' },
 ];

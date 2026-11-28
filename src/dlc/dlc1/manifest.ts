@@ -58,7 +58,7 @@ import { DLC1_ACHIEVEMENTS, dlc1AchStats } from './achievements';   // v1.2.9 d1
 import { LEGENDARIES_40B, DLC1_SETS_ALL, GEAR40_ITEMS, D40_BASES } from './gear40';
 import { S40_SETS, S40_ITEMS, bindSets40, sets40Caps, s40Load, s40Save, s40Debug } from './sets40';   // 11-05 40 级职业套装（2/4/6 件 + 终极天赋分支）   // v1.2.8 d1.10b-2   // v1.2.7 d1.10b-1 40 级橙装
 import { ECHO_SLOT, ECHO_DEFS, ECHO_DROP_TABLE, bindEcho, echoLoad, echoSave, echoUpdate, echoEvent, echoGive, echoGiveAll, echoUse, echoLast, echoState, echoResetCd, ECHO_K, echoCd, rollEchoDrop } from './echomark';   // v1.2.15 回响钟纹（第 8 技能格）
-import { bindSmithy, openSmithy, closeSmithy, smithyRun, smithyPickOffline, smithyDetectType, smithyDetectLabel, smithyBuildPrompt, smithyLib, smithyPickSet, smithyForge, forgeShowState, smithyPing, SMITHY, smithyPending, smithyItems, smithyWear, smithyDelete, smithyLastToast, smithyProgressLog, claimCfg, refreshMine, smithyClaim, smithyCheckVersion, devId, smithyForging, smithyImportGlb, smithyMode, smithyKeyPing, smithyImportLog, smithyLocalKey, smithyLocalCheck } from './smithy';
+import { FORGE_ON, bindSmithy, openSmithy, closeSmithy, smithyRun, smithyPickOffline, smithyDetectType, smithyDetectLabel, smithyBuildPrompt, smithyLib, smithyPickSet, smithyForge, forgeShowState, smithyPing, SMITHY, smithyPending, smithyItems, smithyWear, smithyDelete, smithyLastToast, smithyProgressLog, claimCfg, refreshMine, smithyClaim, smithyCheckVersion, devId, smithyForging, smithyImportGlb, smithyMode, smithyKeyPing, smithyImportLog, smithyLocalKey, smithyLocalCheck } from './smithy';
 import { forgeCgState } from './forgecg';
 import { forgeHdHas, forgeHdSize, forgeHdEnsure, hdJobs, hdViewerState, closeHdViewer, HD_SUFFIX } from './forge_hd';   // v1.2.54 铸造品高精度版（测试钩子）   // v1.2.40 铸造台（一句话铸武器外观）
 import { FORGE_WILD, FORGE_DUNGEON, bindForge, forgeUseNewLoot, forgeLoad, forgeSave, forgeDebug, forgeSetRng } from './forge';   // v1.2.16 40 级副本「钟铜熔炉」
@@ -158,7 +158,7 @@ export const DLC1: PackManifest = {
   skillSlot: ECHO_SLOT,   // v1.2.15 第 8 技能格（G）：回响钟纹
   onEvent: ev => { chimeEvent(ev); abyssEvent(ev); echoEvent(ev); gateEvent(ev); },
   audio: DLC1_AUDIO,   // v1.2.48 首领配音 / 开场旁白 / 按区域选曲（比赛版才有音频，普通版全部回退）
-  npcActs: () => { const a = [{ label: '铸造台 · 一句话铸武器', run: openSmithy }]; return { iola: a, echo_goz: a }; },
+  npcActs: () => { const a = [{ label: FORGE_ON ? '铸造台 · 一句话铸武器' : '铸造台（暂未开放）', run: openSmithy }];   /* 11-28 铸造台暂停，?on=forge 恢复 */ return { iola: a, echo_goz: a }; },
   mods: () => { const m = domainMods(), s = btMods() as { taken?: number }, a = abyssMods(), j = judgeMods(); return { dealt: (m.dealt ?? 1) * (a.dealt ?? 1) * j.dealt, taken: (m.taken ?? 1) * (s.taken ?? 1) * (a.taken ?? 1) * j.taken, takenBoss: (m.takenBoss ?? 1) * (a.takenBoss ?? 1), xp: m.xp, gold: m.gold }; },
 };
 

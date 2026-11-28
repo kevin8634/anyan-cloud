@@ -16,13 +16,11 @@ Rhett 11-27 19:47：**Lux3D 生成的资产在游戏内全部停用，不删除�
 - 「角色模型 = 自动」：原来看 LUX_Warrior 是否存在，现在 Hero2 在也算 → 主角 Hero2，其余职业 UBC 写实（不退回 Q 版 KayKit）。
 - 文件一个没删：assets_aholo/ 原样保留。
 
-## 保持启用（待 Rhett 确认）
+## 11-28 22:05 追加（Rhett）
 
-伊奥拉 `dlc1_npc_iola`、卡戎 `dlc1_npc_charon`、墨言 `dlc1_npc_moyan` 都是 Lux3D（05 线）件，按要求暂保留；`raw_iola3d`（伊奥拉毛发卡片版，Rhett Blender 基于 05 线写实件）随伊奥拉保留。
-
-## 其他职业 Hero2 缺口
-
-法师、灵契猎手、时砂行者、炼金投弹手、负棺人：原 LUX_* 写实模型停用 → 回退 UBC 写实底座（男/女）+ 程序化服饰；40 级整身外观（LUX_*40）也停用。精英绑骨显示件 LUX_E_*（工头 / 祭司 / 镜卫队长 / 镜骑士 / 沉默僧）回退静态程序化怪。
+- **伊奥拉 / 卡戎 / 墨言也停用**：`dlc1_npc_iola`、`dlc1_npc_charon`、`dlc1_npc_moyan`（Lux3D 05 线件）和 `raw_iola3d`（伊奥拉毛发卡片版，基于 05 线写实件）并入名单，`LUX3D_KEEP` 为空；`?on=lux3d`（构建 `--lux3d`）全部恢复。回退：墨言 → KayKit 模型；卡戎 → 回响装扮；伊奥拉 → 概念图立片（非 Lux3D）。
+- **铸造台暂停**：`src/dlc/dlc1/smithy.ts` 的 `FORGE_ON`，默认关，`?on=forge` 恢复。关着时 NPC 按钮显示「铸造台（暂未开放）」，点了只提示「铸造台暂未开放」，不开面板、不联网、不续取后台任务；已换上的铸造外观照常显示。
+- **其余职业回 KayKit 大头**：`src/web/charflags.ts` 的 `CHIBI_ON`（默认开，`?off=chibi` 关）。时砂、炼金、灵契猎手、负棺人等没有自己的写实件时用原 KayKit Q 版模型，不再回退 UBC 写实底座；写实件在（`?on=lux3d`）时照旧优先。战士（Hero2）与法师（UBC 写实回退）不受影响。
 
 ## 停用名单（按用途）
 

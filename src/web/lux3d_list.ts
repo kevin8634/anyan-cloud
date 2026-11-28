@@ -1,9 +1,11 @@
 // 11-28 Rhett 11-27 19:47：Lux3D 生成的资产在游戏内全部停用（不删文件）。本表 = assets_aholo/README.md 登记为 Lux3D 生成 / 由其派生的模型键（文件名去 .glb），
 // 另有规则：LUX_* 前缀（写实职业 / 精英）、lib_* 前缀（离线武器库 assets_forgelib，取自 Lux3D 账户）。
-// 不在表里（保持启用，待 Rhett 确认）：dlc1_npc_iola 伊奥拉、dlc1_npc_charon 卡戎、dlc1_npc_moyan 墨言（均为 Lux3D 05 线件）、raw_iola3d（伊奥拉毛发卡片版，Rhett Blender）。
+// 11-28 22:05 Rhett：原先豁免的伊奥拉 dlc1_npc_iola、卡戎 dlc1_npc_charon、墨言 dlc1_npc_moyan（均为 Lux3D 05 线件）一并停用；
+//   raw_iola3d（伊奥拉毛发卡片版，Rhett Blender 基于 05 线写实件）随伊奥拉一起停用。LUX3D_KEEP 留空（?on=lux3d 全部恢复）。
 // 纯数据、不 import 任何东西：运行时 src/web/lux3d.ts 与构建 tools/asset-pack.mjs（正则读本文件）共用。
-export const LUX3D_KEEP: string[] = ["dlc1_npc_iola", "dlc1_npc_charon", "dlc1_npc_moyan", "raw_iola3d"];
+export const LUX3D_KEEP: string[] = [];
 export const LUX3D_KEYS: string[] = [
+  "dlc1_npc_iola", "dlc1_npc_charon", "dlc1_npc_moyan", "raw_iola3d",
   "LUX_Alchemy", "LUX_Alchemy40", "LUX_Alchemy_raw", "LUX_Chrono", "LUX_Chrono40", "LUX_Chrono_raw", "LUX_Coffin", "LUX_Coffin40", "LUX_Coffin_raw",
   "LUX_E_EchoForeman", "LUX_E_EchoPriest", "LUX_E_MirrorCaptain", "LUX_E_MirrorKnight", "LUX_E_SilentMonk", "LUX_Hunter", "LUX_Hunter40",
   "LUX_Hunter_raw", "LUX_Mage", "LUX_Mage40Robe", "LUX_Mage_raw", "LUX_Warrior", "LUX_Warrior40", "LUX_Warrior_raw", "ab_darksoul", "bash",
