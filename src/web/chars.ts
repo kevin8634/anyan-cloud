@@ -10,7 +10,7 @@ import { withKtx2 } from './ktx2';   // fix1106 KTX2 贴图
 import { HD_RIGS, HD_MATS, HD_SKIN_MAT, HD_GAIN, calibrateHd, hdClips as hdPick, wantHd, mergeParts, retargetClips } from './rig';
 import { toonGradient, addRim, refineChar, blobShadowTexture } from './gfx';
 import { HERO2_ON } from './hero2flag';   // 11-27 主角样板（?on=hero2）
-import { CGCHAR_ON, CGCHAR2_ON } from './charflags';   // 11-28 代码生成角色（?off=cgchar）
+import { CGCHAR_ON, CGCHAR2_ON, CHARA_ON, CHARA_MODELS } from './charflags';   // 11-28 代码生成角色（?off=cgchar）
 import { makeCgWarrior, makeCgMage } from './cgchar';
 import { makeCgWarrior2 } from './cgchar2';   // 11-29 战士第二版（?off=cgchar2 回第一版）
 
@@ -56,7 +56,7 @@ export async function loadCharacters(timeoutMs = 120000): Promise<boolean> {
   const timeout = new Promise<'timeout'>(r => setTimeout(() => r('timeout'), timeoutMs));
   let ok = false;
   try { ok = (await Promise.race([work, timeout])) !== 'timeout' && loaded.size > 0; } catch (e) { console.warn('模型加载出错', e); return false; }
-  if (ok && (wantHd() || (HERO2_ON && 'Hero2' in (HD_GLB ?? {})) || (CGCHAR_ON && 'UAL_Mannequin' in (HD_GLB ?? {})))) await ensureHd(timeoutMs);   // 11-28 代码生成角色借 UBC / Mixamo 动作，也要加载写实流水线   // 11-27 ?on=hero2：经典模式下也要加载写实（只给主角用）   // v1.2.4：写实模型按需加载（设置不是「写实」就不解析，省启动时间）
+  if (ok && (wantHd() || (HERO2_ON && 'Hero2' in (HD_GLB ?? {})) || (CGCHAR_ON && 'UAL_Mannequin' in (HD_GLB ?? {})) || (CHARA_ON && CHARA_MODELS.some(n => n in (HD_GLB ?? {}))))) await ensureHd(timeoutMs);   // 11-29 A 组角色   // 11-28 代码生成角色借 UBC / Mixamo 动作，也要加载写实流水线   // 11-27 ?on=hero2：经典模式下也要加载写实（只给主角用）   // v1.2.4：写实模型按需加载（设置不是「写实」就不解析，省启动时间）
   return ok;
 }
 let hdP: Promise<void> | null = null;
@@ -64,7 +64,7 @@ let hdP: Promise<void> | null = null;
 export function ensureHd(timeoutMs = 8000) { return hdP ??= loadHd(timeoutMs); }
 /** v1.2.0-m1 写实模型：meshopt 解码 + 校准（失败只打日志，游戏继续用经典模型） */
 async function loadHd(timeoutMs: number) {
-  const entries = Object.entries(HD_GLB ?? {}).filter(([n]) => n !== 'Hero2' || HERO2_ON); if (!entries.length) return;   // 11-27 hero2 关着不解析
+  const entries = Object.entries(HD_GLB ?? {}).filter(([n]) => (n !== 'Hero2' || HERO2_ON) && (CHARA_ON || !CHARA_MODELS.includes(n)));   // 11-29 ?off=charA 不解析 A 组 if (!entries.length) return;   // 11-27 hero2 关着不解析
   try {
     await MeshoptDecoder.ready;
     const loader = withKtx2(new GLTFLoader()); loader.setMeshoptDecoder(MeshoptDecoder);
@@ -72,7 +72,7 @@ async function loadHd(timeoutMs: number) {
     // v1.2.4：先全部解析（部件 GLB 没有 HD_RIGS 条目），再按「借动作 → 并部件 → 校准」处理；借动作要在源模型校准前做（原始坐标）
     const raw = new Map<string, { scene: THREE.Object3D; animations: THREE.AnimationClip[] }>();
     const parse = Promise.all(entries.map(([name, b64]) => new Promise<void>(res => {
-      loader.parse(b64ToBuf(b64), '', gltf => { if (name.startsWith('LUX_') || name === 'Hero2') weldNormals(gltf.scene);
+      loader.parse(b64ToBuf(b64), '', gltf => { if (name.startsWith('LUX_') || name === 'Hero2' || CHARA_MODELS.includes(name)) weldNormals(gltf.scene);
         const ja = (gltf.parser?.json?.animations ?? []) as { extras?: Record<string, unknown> }[]; gltf.animations.forEach((c, i) => { if (ja[i]?.extras) clipExtras.set(c, ja[i].extras!); });   // 11-06 extras.hit 等
         raw.set(name, gltf); res(); }, e => { console.warn('写实模型解析失败', name, e); res(); });
     })));

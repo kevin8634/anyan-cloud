@@ -9,6 +9,11 @@ export const CHIBI_ON: boolean = !q(/(?:^|[?&])off=[^&]*\bchibi\b/, false);
 export const CGCHAR_ON: boolean = !q(/(?:^|[?&])off=[^&]*\bcgchar\b/, false);
 // cgchar2（默认开，11-29）：战士用第二版代码生成模型（cgchar2.ts：封闭头盔 + 分层板甲 + 导体金属 + 环境反射 + 顶点 AO）；?off=cgchar2 回第一版（6925d0e）。
 export const CGCHAR2_ON: boolean = !q(/(?:^|[?&])off=[^&]*\bcgchar2\b/, false);
+// charA（默认开，11-29）：战士用 WarriorA、法师用 MageA（N4D 多视图生成 → 本地自动绑骨，Mixamo 骨架改 UBC 骨名，手指每指 3 节）；
+//   模型构建时 WARRIORA_GLB / MAGEA_GLB 才内嵌，没内嵌 / 没加载成功自动回落；?off=charA 回原行为（cgchar2 / cgchar）。
+export const CHARA_ON: boolean = !q(/(?:^|[?&])off=[^&]*\bcharA\b/, false);
+/** A 组角色模型键 */
+export const CHARA_MODELS = ['WarriorA', 'MageA'];
 export const HERO2_ASKED: boolean = q(/(?:^|[?&])on=[^&]*\bhero2\b/, false);
 /** 代码生成角色的模型键 */
 export const CG_MODELS = ['CG_Warrior', 'CG_Mage'];

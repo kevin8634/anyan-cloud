@@ -54,6 +54,8 @@ export function genAssets(pack = 'base', { ktx2 = false } = {}) {
   if (A.has('models_hd/')) for (const f of A.list('models_hd/')) if (f.endsWith('.glb') && (HD_EMBED.includes(f.replace('.glb', '')) || /^LUX_\w+(?<!_raw)\.glb$/.test(f))) hd[f.replace('.glb', '')] = B64(A, 'models_hd/' + f);
   // 11-27 主角样板 hero2：模型不进仓库，构建时 HERO2_GLB=<glb 路径> 才内嵌（运行时还要 ?on=hero2 才用）；不设该变量时产物不变
   if (process.env.HERO2_GLB && existsSync(process.env.HERO2_GLB)) hd.Hero2 = readFileSync(process.env.HERO2_GLB).toString('base64');
+  // 11-29 A 组角色（N4D 多视图生成 → 本地绑骨，模型不进仓库）：构建时 WARRIORA_GLB / MAGEA_GLB=<glb 路径> 才内嵌；不设时产物不变（运行时 ?off=charA 回原行为）
+  for (const [k, env] of [['WarriorA', 'WARRIORA_GLB'], ['MageA', 'MAGEA_GLB']]) if (process.env[env] && existsSync(process.env[env])) hd[k] = readFileSync(process.env[env]).toString('base64');
   out.push(`export const HD_GLB: Record<string, string> = ${JSON.stringify(hd)};`);
   const crea = {};
   const CREA_SKIP = new Set(['wl_ferry_death_apose', 'wl_ferry_death_fit', 'wl_ferry_death_t', 'wl_ferry_death_t_rigged']);   // v1.2.80 合并：死渡绑骨试验件未接入代码，不打进单页（文件保留）

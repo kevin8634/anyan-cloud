@@ -251,7 +251,11 @@ HD_RIGS.Hero2 = { ...UBC_RIG, parts: [], alignFrom: true }; HD_ATTACH.Hero2 = { 
 /** 11-28 代码生成角色（cgchar.ts）：骨名与 Hero2 / UBC 相同，T 姿势绑定 → 整套借 UBC 动作表 + UAL / Mixamo 动作库（按骨骼方向对齐） */
 for (const n of ['CG_Warrior', 'CG_Mage']) { HD_RIGS[n] = { ...UBC_RIG, parts: [], alignFrom: true }; HD_ATTACH[n] = { ...HD_ATTACH.UBC_Male }; }
 HD_MATS.cgchar = {};
+/** 11-29 A 组角色（WarriorA / MageA，?off=charA 关，见 charflags.ts）：本地自动绑骨（A 姿势），骨名已改成 UBC 同名 → 整套借 UBC 动作表 + Mixamo 动作库（按方向对齐） */
+HD_RIGS.WarriorA = { ...UBC_RIG, parts: [], alignFrom: true }; HD_ATTACH.WarriorA = { ...HD_ATTACH.UBC_Male };
+HD_RIGS.MageA = { ...UBC_RIG, parts: [], alignFrom: true };
 HD_ATTACH.UBC_Female = { head: { s: 0.32, off: [0, 0.01, 0.01] }, chest: { s: 0.48 }, spine: { s: 0.5 }, hips: { s: 0.56 }, handslotr: { s: 0.56 }, handslotl: { s: 0.56 } };
+HD_ATTACH.MageA = { ...HD_ATTACH.UBC_Female };   // 11-29
 /** v1.2.18 写实模型里属于皮肤 / 眼睛 / 头发的材质：职业染色不碰（只染衣服） */
 /** v1.2.20 写实衣物提亮（按 CharOpts.mats 键）：贴图本身偏暗的职业，染色后再乘这个倍数（皮肤 / 眼睛 / 头发不乘） */
 export const HD_GAIN: Record<string, number> = { chrono_ubc: 2.3, alchemy_ubc: 1.6, warrior_ubc: 1.1, warrior_lux: 1.15, lux: 1.15 };

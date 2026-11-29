@@ -6,7 +6,7 @@ import type { RoadMask } from './road2';
 import { toon, glow, portalMaterial, runePlateMaterial, haloMaterial, beamMaterial, darkFlameMaterial, helixMaterial, ancientHelixMaterial, refineProp } from './gfx';
 import { makeCharacter, CharAnim, useHd, NPC_MODEL_HOOKS, BODY_SCALE, classBodyOf, hdAvailable } from './chars';
 import { HERO2_ON } from './hero2flag';   // 11-27 主角样板（?on=hero2）
-import { CHIBI_ON, CGCHAR_ON, HERO2_ASKED } from './charflags';   // 11-28 其余职业回 KayKit 大头（?off=chibi 回 UBC 写实）
+import { CHIBI_ON, CGCHAR_ON, HERO2_ASKED, CHARA_ON } from './charflags';   // 11-28 其余职业回 KayKit 大头（?off=chibi 回 UBC 写实）
 import { registerHdClass } from './rig';
 import { hasIcon } from './icons';
 import { texToon, splatMaterial, setSplat, waterMaterial } from './textures';
@@ -229,6 +229,8 @@ const noUbc = (lux?: string) => CHIBI_ON && !(lux && useHd(lux));
 export function makeWarrior(look = 0): Rig {
   const L = LOOKS.warrior[look] ?? LOOKS.warrior[0];
   // 11-27 主角样板 hero2（?on=hero2）：新写实主角优先（不看「角色模型」设置）；没内嵌 / 没加载成功 → 往下走原逻辑
+  // 11-29 A 组写实战士 WarriorA（默认；?off=charA 回下面原逻辑；没内嵌 / 没加载成功也回落）
+  if (CHARA_ON && !(HERO2_ASKED && hdAvailable('Hero2')) && hdAvailable('WarriorA')) { const h = makeCharacter({ model: 'WarriorA', tex: '', show: [], mats: 'hero2_lux', clipSet: 'warrior', height: 2.1, forceHd: true }); if (h) { h.root.userData.lux = true; h.root.userData.charA = true; return fromChar(h); } }
   // 11-28 代码生成写实战士（默认；?off=cgchar 回 Hero2 / 原逻辑；?on=hero2 换回 Hero2 对比）
   if (CGCHAR_ON && !(HERO2_ASKED && hdAvailable('Hero2')) && hdAvailable('CG_Warrior')) { const h = makeCharacter({ model: 'CG_Warrior', tex: '', show: [], mats: 'cgchar', clipSet: 'warrior', height: 2.1, forceHd: true }); if (h) { h.root.userData.cgchar = true; return fromChar(h); } }
   if (HERO2_ON && hdAvailable('Hero2')) { const h = makeCharacter({ model: 'Hero2', tex: '', show: [], mats: 'hero2_lux', clipSet: 'warrior', height: 2.1, forceHd: true }); if (h) { h.root.userData.lux = true; h.root.userData.hero2 = true; return fromChar(h); } }
@@ -301,6 +303,8 @@ export function makeNpcModel(model: string, tint?: number, k?: number): Rig {
 /** 法师（玩家职业）：KayKit Mage，双手法杖 + 法师帽 + 披风 */
 export function makeMage(look = 0): Rig {
   const L = LOOKS.mage[look] ?? LOOKS.mage[0];
+  // 11-29 A 组写实法师 MageA（默认；?off=charA 回下面原逻辑；没内嵌 / 没加载成功也回落）
+  if (CHARA_ON && hdAvailable('MageA')) { const h = makeCharacter({ model: 'MageA', tex: '', show: [], mats: 'hero2_lux', clipSet: 'mage', height: 2.0, forceHd: true }); if (h) { h.root.userData.lux = true; h.root.userData.charA = true; return fromChar(h); } }
   const lux = luxClass('LUX_Mage', 'mage', 2.0, L); if (lux) return lux;
   // 11-28 代码生成写实法师（默认；?off=cgchar 回原回退）：深海蓝黑长袍、铜铃、铜绿护肩腰封、胸前裂开透冷青光的钟形护符
   if (CGCHAR_ON && hdAvailable('CG_Mage')) { const h = makeCharacter({ model: 'CG_Mage', tex: '', show: [], mats: 'cgchar', clipSet: 'mage', height: 2.0, forceHd: true });
