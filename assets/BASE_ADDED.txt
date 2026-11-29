@@ -1,0 +1,4 @@
+# 本体新增的自制资产（非比赛资产，可商用；Hark 用图像生成按原画风补画）。只允许新增，原有文件仍冻结。
+# v1.2.28 肩甲 / 战靴图标
+assets/icons/it_plate_shoulder.jpg
+assets/icons/it_plate_boots.jpg
