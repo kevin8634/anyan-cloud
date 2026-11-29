@@ -6,6 +6,7 @@
 //  3. 模式 —— 设置「角色模型」：自动（低画质用经典）/ 写实 / 经典；写实模型没加载成功时一律回退经典（KayKit）。
 import { HD_GLB } from './assets.gen';
 import { HERO2_ON } from './hero2flag';   // 11-28
+import { CHARANIM_ON } from './charflags';   // 11-29 A 组动作集
 import * as THREE from 'three';
 import type { AnimName } from './chars';
 export type { AnimName };
@@ -254,6 +255,32 @@ HD_MATS.cgchar = {};
 /** 11-29 A 组角色（WarriorA / MageA，?off=charA 关，见 charflags.ts）：本地自动绑骨（A 姿势），骨名已改成 UBC 同名 → 整套借 UBC 动作表 + Mixamo 动作库（按方向对齐） */
 HD_RIGS.WarriorA = { ...UBC_RIG, parts: [], alignFrom: true }; HD_ATTACH.WarriorA = { ...HD_ATTACH.UBC_Male };
 HD_RIGS.MageA = { ...UBC_RIG, parts: [], alignFrom: true };
+/**
+ * 11-29 A 组自带动作集（?off=charAnim 关）：模型 GLB 内嵌 AW_*（战士 28 段）/ AM_*（法师 46 段），已在 Blender 里重定向到本骨架，不再二次重定向（ownClips）。
+ * 每个逻辑动作先取自带片段（a|b = 随机挑一个），缺的回退到原 UBC 表。完整对照见 /workspace/work/n4d/A/README.md。
+ */
+const A_SETS: Record<string, Record<string, Partial<Record<AnimName, string[]>>>> = {
+  WarriorA: { warrior: {
+    idle: ['AW_Idle'], run: ['AW_Run'], walk: ['AW_Walk'],
+    attack1: ['AW_Atk1H_R'], attack2: ['AW_MagicSlash'], attack3: ['AW_AtkPolearm'],
+    heavy: ['AW_Atk2H|AW_Leap|AW_Slam'], spin: ['AW_Spin'], cast: ['AW_Stomp'], castLong: ['AW_PowerUp'], channel: ['AW_Block'],
+    shoot: ['AW_ShieldBash'], punch: ['AW_ShieldBash'], dash: ['AW_Roll'], hit: ['AW_Hit'], death: ['AW_Death'], cheer: ['AW_Enchant'],
+  } },
+  MageA: { mage: {
+    idle: ['AM_Idle'], run: ['AM_Run'], walk: ['AM_Walk'],
+    attack1: ['AM_Direct1H_R'], attack2: ['AM_Direct1H_L'], attack3: ['AM_Direct2H'],
+    heavy: ['AM_AreaBlast|AM_R_Blast|AM_Gravity'], spin: ['AM_Omni'], cast: ['AM_Fireball|AM_IceSpike|AM_Lightning|AM_R_Fireball'],
+    castLong: ['AM_R_Strange|AM_Summon'], channel: ['AM_CastIdle'], shoot: ['AM_Direct1H_R|AM_R_Snap|AM_WindBlast'], punch: ['AM_R_Snap'],
+    dash: ['AM_Blink'], hit: ['AM_Hit|AM_HitB'], death: ['AM_Death'], cheer: ['AM_Heal|AM_Barrier'],
+  } },
+};
+if (CHARANIM_ON) for (const [m, sets] of Object.entries(A_SETS)) {
+  const base = HD_RIGS[m], cs: Record<string, Partial<Record<AnimName, string[]>>> = { ...(base.clipSets ?? {}) };
+  for (const [cls, tbl] of Object.entries(sets)) { const merged: Partial<Record<AnimName, string[]>> = { ...(cs[cls] ?? {}) };
+    for (const [k, l] of Object.entries(tbl) as [AnimName, string[]][]) merged[k] = [...l, ...(merged[k] ?? base.clips[k] ?? [])];
+    cs[cls] = merged; }
+  HD_RIGS[m] = { ...base, ownClips: m === 'WarriorA' ? /^AW_/ : /^AM_/, clipSets: cs };
+}
 HD_ATTACH.UBC_Female = { head: { s: 0.32, off: [0, 0.01, 0.01] }, chest: { s: 0.48 }, spine: { s: 0.5 }, hips: { s: 0.56 }, handslotr: { s: 0.56 }, handslotl: { s: 0.56 } };
 HD_ATTACH.MageA = { ...HD_ATTACH.UBC_Female };   // 11-29
 /** v1.2.18 写实模型里属于皮肤 / 眼睛 / 头发的材质：职业染色不碰（只染衣服） */

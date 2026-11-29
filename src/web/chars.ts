@@ -164,7 +164,7 @@ export class CharAnim {
       if (cs.length) this.actions.set(k, cs.map(c => this.mixer.clipAction(c)));
     }
     this.baseActions = new Map(this.actions);
-    if (hc && hr) { const r = hc.find(c => c.name === 'Idle_Loop'), cur = this.actions.get('idle')?.[0]; if (r && cur && cur.getClip() !== r) this.relaxIdle = this.mixer.clipAction(r); }
+    if (hc && hr) { const r = hc.find(c => c.name === 'AW_IdleRelax' || c.name === 'AM_Idle2') ?? hc.find(c => c.name === 'Idle_Loop'), cur = this.actions.get('idle')?.[0]; if (r && cur && cur.getClip() !== r) this.relaxIdle = this.mixer.clipAction(r); }   // 11-29 A 组角色优先用自带放松待机 AW_IdleRelax / AM_Idle2
     this.mixer.addEventListener('finished', e => {
       if ((e as unknown as { action: THREE.AnimationAction }).action === this.oneShot && !this.dead) {
         this.oneShot.fadeOut(0.15); this.oneShot = null;

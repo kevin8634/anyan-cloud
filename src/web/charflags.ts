@@ -12,6 +12,9 @@ export const CGCHAR2_ON: boolean = !q(/(?:^|[?&])off=[^&]*\bcgchar2\b/, false);
 // charA（默认开，11-29）：战士用 WarriorA、法师用 MageA（N4D 多视图生成 → 本地自动绑骨，Mixamo 骨架改 UBC 骨名，手指每指 3 节）；
 //   模型构建时 WARRIORA_GLB / MAGEA_GLB 才内嵌，没内嵌 / 没加载成功自动回落；?off=charA 回原行为（cgchar2 / cgchar）。
 export const CHARA_ON: boolean = !q(/(?:^|[?&])off=[^&]*\bcharA\b/, false);
+// charAnim（默认开，11-29）：A 组角色用自带的免费动作集（GLB 内嵌 AW_* / AM_* 片段：Kevin Iglesias 近战 / 施法 / 基础 + Motifect + Rokoko，Blender 重定向到本骨架）；
+//   ?off=charAnim 回 commit (a) 状态（A 组模型照旧，动作走 UBC + Mixamo 动作库）。
+export const CHARANIM_ON: boolean = !q(/(?:^|[?&])off=[^&]*\bcharAnim\b/, false);
 /** A 组角色模型键 */
 export const CHARA_MODELS = ['WarriorA', 'MageA'];
 export const HERO2_ASKED: boolean = q(/(?:^|[?&])on=[^&]*\bhero2\b/, false);
