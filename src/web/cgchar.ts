@@ -451,4 +451,7 @@ export function makeCgMage(): THREE.Group {
   }
   return B.build('CG_Mage', mats, t0);
 }
+// 11-29 cgchar2.ts（战士第二版）复用的构件
+export { Builder, loft, lathe, line, prof, ell, keepTris, newMesh, norm4, hand, armTube, legTube, foot, bell, tx, S, sstep, clamp, g, v };
+export type { Mesh, WFn, MatSpec, Side, LoftOpt };
 (globalThis as unknown as Record<string, unknown>).__cgStats = cgcharStats;   // 调试 / 测试脚本读生成统计

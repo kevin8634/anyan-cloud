@@ -7,6 +7,8 @@ export const CHIBI_ON: boolean = !q(/(?:^|[?&])off=[^&]*\bchibi\b/, false);
 // cgchar（默认开）：战士、法师用代码程序化生成的写实模型（cgchar.ts，运行时生成，不读模型文件）；?off=cgchar 回上一状态（战士 Hero2、法师原回退）。
 // ?on=hero2：战士换回 Hero2 对比（Hero2 需构建时 HERO2_GLB 内嵌）。
 export const CGCHAR_ON: boolean = !q(/(?:^|[?&])off=[^&]*\bcgchar\b/, false);
+// cgchar2（默认开，11-29）：战士用第二版代码生成模型（cgchar2.ts：封闭头盔 + 分层板甲 + 导体金属 + 环境反射 + 顶点 AO）；?off=cgchar2 回第一版（6925d0e）。
+export const CGCHAR2_ON: boolean = !q(/(?:^|[?&])off=[^&]*\bcgchar2\b/, false);
 export const HERO2_ASKED: boolean = q(/(?:^|[?&])on=[^&]*\bhero2\b/, false);
 /** 代码生成角色的模型键 */
 export const CG_MODELS = ['CG_Warrior', 'CG_Mage'];

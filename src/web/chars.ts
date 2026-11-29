@@ -10,8 +10,9 @@ import { withKtx2 } from './ktx2';   // fix1106 KTX2 贴图
 import { HD_RIGS, HD_MATS, HD_SKIN_MAT, HD_GAIN, calibrateHd, hdClips as hdPick, wantHd, mergeParts, retargetClips } from './rig';
 import { toonGradient, addRim, refineChar, blobShadowTexture } from './gfx';
 import { HERO2_ON } from './hero2flag';   // 11-27 主角样板（?on=hero2）
-import { CGCHAR_ON } from './charflags';   // 11-28 代码生成角色（?off=cgchar）
+import { CGCHAR_ON, CGCHAR2_ON } from './charflags';   // 11-28 代码生成角色（?off=cgchar）
 import { makeCgWarrior, makeCgMage } from './cgchar';
+import { makeCgWarrior2 } from './cgchar2';   // 11-29 战士第二版（?off=cgchar2 回第一版）
 
 interface Loaded { scene: THREE.Object3D; height: number }
 const loaded = new HitMap<string, Loaded>('MODEL');
@@ -77,7 +78,7 @@ async function loadHd(timeoutMs: number) {
     })));
     const work = parse.then(() => {
       // 11-28 代码生成角色（cgchar.ts）：运行时生成网格 / 骨架 / 蒙皮 / 贴图，当作「解析好的模型」放进同一条流水线（借 UAL + Mixamo 动作、校准、挂点）
-      if (CGCHAR_ON && raw.has('UAL_Mannequin')) for (const [name, mk] of [['CG_Warrior', makeCgWarrior], ['CG_Mage', makeCgMage]] as const) {
+      if (CGCHAR_ON && raw.has('UAL_Mannequin')) for (const [name, mk] of [['CG_Warrior', CGCHAR2_ON ? makeCgWarrior2 : makeCgWarrior], ['CG_Mage', makeCgMage]] as const) {
         try { raw.set(name, { scene: mk(), animations: [] }); } catch (e) { console.warn('代码生成角色失败', name, e); }
       }
       const anims = new Map<string, THREE.AnimationClip[]>();
@@ -287,7 +288,8 @@ export function makeCharacter(o: CharOpts): { root: THREE.Group; anim: CharAnim;
     const hmap = hd ? ((m.material as THREE.MeshStandardMaterial | undefined)?.map ?? null) : map;   // v1.2.4 UBC / Outfits 带贴图
     // v1.2.26 比赛版 Lux3D 模型：烘焙的写实贴图走标准 PBR（卡通两段明暗 + 描边会把写实贴图切成色块和白边）
     if (hd && o.mats === 'cgchar') {   // 11-28 代码生成角色：保留生成的 PBR 材质（贴图 / 法线 / 粗糙金属 / 顶点色 / 自发光），不染色不描边
-      const cm = (m.material as THREE.MeshStandardMaterial).clone(); cm.userData.baseEmissive = cm.emissive.getHex(); cm.userData.outlineParameters = { visible: false };
+      const sm0 = m.material as THREE.MeshStandardMaterial, cm = sm0.clone(); if (Object.prototype.hasOwnProperty.call(sm0, 'onBeforeCompile')) { cm.onBeforeCompile = sm0.onBeforeCompile; cm.customProgramCacheKey = sm0.customProgramCacheKey; }   // 11-29 cgchar2 轮廓光着色补丁随克隆带过去
+      cm.userData.baseEmissive = cm.emissive.getHex(); cm.userData.outlineParameters = { visible: false };
       m.material = cm; mats.push(cm as unknown as THREE.MeshToonMaterial); m.frustumCulled = false; return;
     }
     const luxMat = hd && /(^|_)lux$/.test(o.mats ?? '');
